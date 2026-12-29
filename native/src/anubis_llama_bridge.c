@@ -125,7 +125,9 @@ typedef struct {
     llama_context* ctx_other;
 } llama_context_params;
 
-typedef void*                (*pfn_ggml_backend_cpu_buffer_type)(void);
+typedef void (*ggml_log_callback)(int level, const char* text, void* user_data);
+typedef void (*pfn_llama_log_set)(ggml_log_callback log_callback, void* user_data);
+typedef void* (*pfn_ggml_backend_cpu_buffer_type)(void);
 typedef void                 (*pfn_llama_backend_init)(void);
 typedef void                 (*pfn_llama_backend_free)(void);
 typedef llama_model_params   (*pfn_llama_model_default_params)(void);
@@ -215,6 +217,14 @@ void anubis_llama_unload(void) {
     memset(&g_llama, 0, sizeof(g_llama));
 }
 
+static void anubis_quiet_llama_log(int level, const char* text, void* user_data) {
+    (void)user_data;
+    /* GGML_LOG_LEVEL_WARN = 3, GGML_LOG_LEVEL_ERROR = 4 */
+    if ((level == 3 || level == 4) && text) {
+        fputs(text, stderr);
+    }
+}
+
 int anubis_llama_load(const char* model_path, const char* llama_dll_path,
                       int32_t n_gpu_layers, uint32_t n_ctx, uint32_t n_threads) {
 #ifndef _WIN32
@@ -262,6 +272,12 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
         !g_llama.decode || !g_llama.get_logits_ith) {
         anubis_llama_unload();
         return ANUBIS_ERR_NO_BACKEND;
+    }
+
+    /* Filtre les logs verbeux INFO/DEBUG de llama.cpp (ne garde que WARN/ERROR) */
+    pfn_llama_log_set fn_log_set = (pfn_llama_log_set)GetProcAddress(h, "llama_log_set");
+    if (fn_log_set) {
+        fn_log_set(anubis_quiet_llama_log, NULL);
     }
 
     g_llama.backend_init();
