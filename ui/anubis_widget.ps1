@@ -45,7 +45,7 @@ $xaml = @"
       </Grid>
     </Border>
 
-    <!-- Personnage Anubis Pixel-Art 48x60 (sans cadre, anime et orientable) -->
+    <!-- Personnage Anubis Pixel-Art articule -->
     <Grid x:Name="SpriteHost" HorizontalAlignment="Center" Cursor="Hand" RenderTransformOrigin="0.5,0.5">
       <Grid.RenderTransform>
         <TransformGroup>
@@ -58,81 +58,120 @@ $xaml = @"
       </Grid.Effect>
       <Canvas x:Name="AnubisCanvas" Width="110" Height="138" SnapsToDevicePixels="True"
               RenderOptions.EdgeMode="Aliased" Background="#01000000">
-        <!-- Oreille arriere -->
-        <Rectangle Canvas.Left="34.5" Canvas.Top="6.9" Width="6.9" Height="23.0" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="36.8" Canvas.Top="4.6" Width="4.6" Height="4.6" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="36.8" Canvas.Top="9.2" Width="4.6" Height="20.7" Fill="#FF2D3648"/>
-        <!-- Oreille avant -->
-        <Rectangle Canvas.Left="43.7" Canvas.Top="4.6" Width="9.2" Height="25.3" Fill="#FF64748B"/>
-        <Rectangle Canvas.Left="46.0" Canvas.Top="2.3" Width="4.6" Height="4.6" Fill="#FFD4A843"/>
-        <Rectangle Canvas.Left="46.0" Canvas.Top="6.9" Width="4.6" Height="23.0" Fill="#FF2D3648"/>
-        <Rectangle Canvas.Left="48.3" Canvas.Top="9.2" Width="2.3" Height="18.4" Fill="#FFEAB308"/>
-        <!-- Coiffe Nemes bleu & or -->
-        <Rectangle Canvas.Left="25.3" Canvas.Top="32.2" Width="18.4" Height="29.9" Fill="#FF64748B"/>
-        <Rectangle Canvas.Left="27.6" Canvas.Top="34.5" Width="16.1" Height="25.3" Fill="#FF1D4ED8"/>
-        <Rectangle Canvas.Left="23.0" Canvas.Top="43.7" Width="6.9" Height="18.4" Fill="#FF1E40AF"/>
-        <Rectangle Canvas.Left="27.6" Canvas.Top="36.8" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="25.3" Canvas.Top="43.7" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="23.0" Canvas.Top="50.6" Width="18.4" Height="2.3" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="25.3" Canvas.Top="57.5" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
-        <!-- Crane & museau -->
-        <Rectangle Canvas.Left="39.1" Canvas.Top="27.6" Width="27.6" Height="23.0" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="41.4" Canvas.Top="29.9" Width="23.0" Height="18.4" Fill="#FF2D3648"/>
-        <Rectangle Canvas.Left="41.4" Canvas.Top="29.9" Width="23.0" Height="4.6" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="62.1" Canvas.Top="34.5" Width="25.3" Height="9.2" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="20.7" Height="6.9" Fill="#FF364156"/>
-        <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="16.1" Height="2.3" Fill="#FF4B5975"/>
-        <Rectangle Canvas.Left="85.1" Canvas.Top="34.5" Width="4.6" Height="6.9" Fill="#FF0F172A"/>
-        <Rectangle Canvas.Left="85.1" Canvas.Top="34.5" Width="2.3" Height="2.3" Fill="#FF94A3B8"/>
-        <!-- Machoire animee -->
-        <Canvas x:Name="JawGroup">
+
+        <!-- Bras arriere + Croix Ankh (articule a l'epaule 32,62) -->
+        <Canvas x:Name="ArmBackGroup">
           <Canvas.RenderTransform>
-            <TranslateTransform x:Name="JawOffset" X="0" Y="0"/>
+            <RotateTransform x:Name="ArmBackRot" Angle="0" CenterX="32" CenterY="62"/>
           </Canvas.RenderTransform>
-          <Rectangle Canvas.Left="62.1" Canvas.Top="43.7" Width="20.7" Height="4.6" Fill="#FF475569"/>
-          <Rectangle Canvas.Left="62.1" Canvas.Top="43.7" Width="18.4" Height="2.3" Fill="#FF242C3B"/>
+          <Rectangle Canvas.Left="27.6" Canvas.Top="59.8" Width="9.2" Height="23.0" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="29.9" Canvas.Top="62.1" Width="6.9" Height="18.4" Fill="#FF2D3648"/>
+          <Rectangle Canvas.Left="29.9" Canvas.Top="75.9" Width="6.9" Height="4.6" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="18.4" Canvas.Top="78.2" Width="9.2" Height="6.9" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="20.7" Canvas.Top="80.5" Width="4.6" Height="2.3" Fill="#FF1E293B"/>
+          <Rectangle Canvas.Left="20.7" Canvas.Top="85.1" Width="4.6" Height="11.5" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="16.1" Canvas.Top="87.4" Width="13.8" Height="2.3" Fill="#FFEAB308"/>
         </Canvas>
-        <!-- Oeil reactif -->
-        <Rectangle Canvas.Left="52.9" Canvas.Top="34.5" Width="11.5" Height="6.9" Fill="#FF0F172A"/>
-        <Rectangle Canvas.Left="50.6" Canvas.Top="36.8" Width="2.3" Height="2.3" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="2.3" Height="2.3" Fill="#FFEAB308"/>
-        <Rectangle x:Name="AnubisEye" Canvas.Left="55.2" Canvas.Top="34.5" Width="6.9" Height="4.6" Fill="#FFFBBF24"/>
-        <!-- Collier Ousekh -->
-        <Rectangle Canvas.Left="34.5" Canvas.Top="50.6" Width="34.5" Height="9.2" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="36.8" Canvas.Top="57.5" Width="29.9" Height="2.3" Fill="#FFB45309"/>
-        <Rectangle Canvas.Left="41.4" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FF38BDF8"/>
-        <Rectangle Canvas.Left="50.6" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FFEF4444"/>
-        <Rectangle Canvas.Left="59.8" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FF38BDF8"/>
-        <!-- Torse -->
-        <Rectangle Canvas.Left="36.8" Canvas.Top="59.8" Width="29.9" Height="25.3" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="39.1" Canvas.Top="59.8" Width="25.3" Height="23.0" Fill="#FF2D3648"/>
-        <Rectangle Canvas.Left="43.7" Canvas.Top="62.1" Width="16.1" Height="6.9" Fill="#FF3B475E"/>
-        <!-- Bras arriere + Croix Ankh -->
-        <Rectangle Canvas.Left="27.6" Canvas.Top="59.8" Width="9.2" Height="23.0" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="29.9" Canvas.Top="62.1" Width="6.9" Height="18.4" Fill="#FF2D3648"/>
-        <Rectangle Canvas.Left="29.9" Canvas.Top="75.9" Width="6.9" Height="4.6" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="18.4" Canvas.Top="78.2" Width="9.2" Height="6.9" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="20.7" Canvas.Top="80.5" Width="4.6" Height="2.3" Fill="#FF1E293B"/>
-        <Rectangle Canvas.Left="20.7" Canvas.Top="85.1" Width="4.6" Height="11.5" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="16.1" Canvas.Top="87.4" Width="13.8" Height="2.3" Fill="#FFEAB308"/>
-        <!-- Bras avant -->
-        <Rectangle Canvas.Left="66.7" Canvas.Top="59.8" Width="9.2" Height="23.0" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="66.7" Canvas.Top="62.1" Width="6.9" Height="18.4" Fill="#FF364156"/>
-        <Rectangle Canvas.Left="66.7" Canvas.Top="75.9" Width="6.9" Height="4.6" Fill="#FFEAB308"/>
-        <!-- Pagne Chendjyt -->
-        <Rectangle Canvas.Left="36.8" Canvas.Top="82.8" Width="29.9" Height="6.9" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="48.3" Canvas.Top="82.8" Width="6.9" Height="6.9" Fill="#FF38BDF8"/>
-        <Rectangle Canvas.Left="36.8" Canvas.Top="89.7" Width="29.9" Height="18.4" Fill="#FF94A3B8"/>
-        <Rectangle Canvas.Left="39.1" Canvas.Top="89.7" Width="25.3" Height="16.1" Fill="#FFF1F5F9"/>
-        <Rectangle Canvas.Left="48.3" Canvas.Top="89.7" Width="9.2" Height="20.7" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="50.6" Canvas.Top="92.0" Width="4.6" Height="13.8" Fill="#FF1D4ED8"/>
-        <!-- Jambes & sandales -->
-        <Rectangle x:Name="LegLeft" Canvas.Left="39.1" Canvas.Top="108.1" Width="9.2" Height="20.7" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="41.4" Canvas.Top="108.1" Width="6.9" Height="18.4" Fill="#FF2D3648"/>
-        <Rectangle x:Name="LegRight" Canvas.Left="55.2" Canvas.Top="108.1" Width="9.2" Height="20.7" Fill="#FF52607A"/>
-        <Rectangle Canvas.Left="57.5" Canvas.Top="108.1" Width="6.9" Height="18.4" Fill="#FF364156"/>
-        <Rectangle Canvas.Left="36.8" Canvas.Top="126.5" Width="13.8" Height="4.6" Fill="#FFEAB308"/>
-        <Rectangle Canvas.Left="55.2" Canvas.Top="126.5" Width="13.8" Height="4.6" Fill="#FFEAB308"/>
+
+        <!-- Jambe gauche + sandale (articulee a la hanche 43,108) -->
+        <Canvas x:Name="LegLeftGroup">
+          <Canvas.RenderTransform>
+            <RotateTransform x:Name="LegLeftRot" Angle="0" CenterX="43" CenterY="108"/>
+          </Canvas.RenderTransform>
+          <Rectangle Canvas.Left="39.1" Canvas.Top="108.1" Width="9.2" Height="20.7" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="41.4" Canvas.Top="108.1" Width="6.9" Height="18.4" Fill="#FF2D3648"/>
+          <Rectangle Canvas.Left="36.8" Canvas.Top="126.5" Width="13.8" Height="4.6" Fill="#FFEAB308"/>
+        </Canvas>
+
+        <!-- Jambe droite + sandale (articulee a la hanche 59,108) -->
+        <Canvas x:Name="LegRightGroup">
+          <Canvas.RenderTransform>
+            <RotateTransform x:Name="LegRightRot" Angle="0" CenterX="59" CenterY="108"/>
+          </Canvas.RenderTransform>
+          <Rectangle Canvas.Left="55.2" Canvas.Top="108.1" Width="9.2" Height="20.7" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="57.5" Canvas.Top="108.1" Width="6.9" Height="18.4" Fill="#FF364156"/>
+          <Rectangle Canvas.Left="55.2" Canvas.Top="126.5" Width="13.8" Height="4.6" Fill="#FFEAB308"/>
+        </Canvas>
+
+        <!-- Torse + Collier + Pagne -->
+        <Canvas x:Name="TorsoGroup">
+          <Rectangle Canvas.Left="34.5" Canvas.Top="50.6" Width="34.5" Height="9.2" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="36.8" Canvas.Top="57.5" Width="29.9" Height="2.3" Fill="#FFB45309"/>
+          <Rectangle Canvas.Left="41.4" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FF38BDF8"/>
+          <Rectangle Canvas.Left="50.6" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FFEF4444"/>
+          <Rectangle Canvas.Left="59.8" Canvas.Top="52.9" Width="4.6" Height="4.6" Fill="#FF38BDF8"/>
+
+          <Rectangle Canvas.Left="36.8" Canvas.Top="59.8" Width="29.9" Height="25.3" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="39.1" Canvas.Top="59.8" Width="25.3" Height="23.0" Fill="#FF2D3648"/>
+          <Rectangle Canvas.Left="43.7" Canvas.Top="62.1" Width="16.1" Height="6.9" Fill="#FF3B475E"/>
+
+          <Rectangle Canvas.Left="36.8" Canvas.Top="82.8" Width="29.9" Height="6.9" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="48.3" Canvas.Top="82.8" Width="6.9" Height="6.9" Fill="#FF38BDF8"/>
+          <Rectangle Canvas.Left="36.8" Canvas.Top="89.7" Width="29.9" Height="18.4" Fill="#FF94A3B8"/>
+          <Rectangle Canvas.Left="39.1" Canvas.Top="89.7" Width="25.3" Height="16.1" Fill="#FFF1F5F9"/>
+          <Rectangle Canvas.Left="48.3" Canvas.Top="89.7" Width="9.2" Height="20.7" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="50.6" Canvas.Top="92.0" Width="4.6" Height="13.8" Fill="#FF1D4ED8"/>
+        </Canvas>
+
+        <!-- Tete articulee (coiffe, oreilles, crane, museau, oeil, machoire) -->
+        <Canvas x:Name="HeadGroup">
+          <Canvas.RenderTransform>
+            <TransformGroup>
+              <RotateTransform x:Name="HeadRot" Angle="0" CenterX="50" CenterY="50"/>
+              <TranslateTransform x:Name="HeadBob" X="0" Y="0"/>
+            </TransformGroup>
+          </Canvas.RenderTransform>
+          <!-- Oreille arriere -->
+          <Rectangle Canvas.Left="34.5" Canvas.Top="6.9" Width="6.9" Height="23.0" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="36.8" Canvas.Top="4.6" Width="4.6" Height="4.6" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="36.8" Canvas.Top="9.2" Width="4.6" Height="20.7" Fill="#FF2D3648"/>
+          <!-- Oreille avant -->
+          <Rectangle Canvas.Left="43.7" Canvas.Top="4.6" Width="9.2" Height="25.3" Fill="#FF64748B"/>
+          <Rectangle Canvas.Left="46.0" Canvas.Top="2.3" Width="4.6" Height="4.6" Fill="#FFD4A843"/>
+          <Rectangle Canvas.Left="46.0" Canvas.Top="6.9" Width="4.6" Height="23.0" Fill="#FF2D3648"/>
+          <Rectangle Canvas.Left="48.3" Canvas.Top="9.2" Width="2.3" Height="18.4" Fill="#FFEAB308"/>
+          <!-- Coiffe Nemes bleu & or -->
+          <Rectangle Canvas.Left="25.3" Canvas.Top="32.2" Width="18.4" Height="29.9" Fill="#FF64748B"/>
+          <Rectangle Canvas.Left="27.6" Canvas.Top="34.5" Width="16.1" Height="25.3" Fill="#FF1D4ED8"/>
+          <Rectangle Canvas.Left="23.0" Canvas.Top="43.7" Width="6.9" Height="18.4" Fill="#FF1E40AF"/>
+          <Rectangle Canvas.Left="27.6" Canvas.Top="36.8" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="25.3" Canvas.Top="43.7" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="23.0" Canvas.Top="50.6" Width="18.4" Height="2.3" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="25.3" Canvas.Top="57.5" Width="16.1" Height="2.3" Fill="#FFEAB308"/>
+          <!-- Crane & museau -->
+          <Rectangle Canvas.Left="39.1" Canvas.Top="27.6" Width="27.6" Height="23.0" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="41.4" Canvas.Top="29.9" Width="23.0" Height="18.4" Fill="#FF2D3648"/>
+          <Rectangle Canvas.Left="41.4" Canvas.Top="29.9" Width="23.0" Height="4.6" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="62.1" Canvas.Top="34.5" Width="25.3" Height="9.2" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="20.7" Height="6.9" Fill="#FF364156"/>
+          <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="16.1" Height="2.3" Fill="#FF4B5975"/>
+          <Rectangle Canvas.Left="85.1" Canvas.Top="34.5" Width="4.6" Height="6.9" Fill="#FF0F172A"/>
+          <Rectangle Canvas.Left="85.1" Canvas.Top="34.5" Width="2.3" Height="2.3" Fill="#FF94A3B8"/>
+          <!-- Machoire animee -->
+          <Canvas x:Name="JawGroup">
+            <Canvas.RenderTransform>
+              <TranslateTransform x:Name="JawOffset" X="0" Y="0"/>
+            </Canvas.RenderTransform>
+            <Rectangle Canvas.Left="62.1" Canvas.Top="43.7" Width="20.7" Height="4.6" Fill="#FF475569"/>
+            <Rectangle Canvas.Left="62.1" Canvas.Top="43.7" Width="18.4" Height="2.3" Fill="#FF242C3B"/>
+          </Canvas>
+          <!-- Oeil reactif -->
+          <Rectangle Canvas.Left="52.9" Canvas.Top="34.5" Width="11.5" Height="6.9" Fill="#FF0F172A"/>
+          <Rectangle Canvas.Left="50.6" Canvas.Top="36.8" Width="2.3" Height="2.3" Fill="#FFEAB308"/>
+          <Rectangle Canvas.Left="64.4" Canvas.Top="36.8" Width="2.3" Height="2.3" Fill="#FFEAB308"/>
+          <Rectangle x:Name="AnubisEye" Canvas.Left="55.2" Canvas.Top="34.5" Width="6.9" Height="4.6" Fill="#FFFBBF24"/>
+        </Canvas>
+
+        <!-- Bras avant (articule a l'epaule 70,62) -->
+        <Canvas x:Name="ArmFrontGroup">
+          <Canvas.RenderTransform>
+            <RotateTransform x:Name="ArmFrontRot" Angle="0" CenterX="70" CenterY="62"/>
+          </Canvas.RenderTransform>
+          <Rectangle Canvas.Left="66.7" Canvas.Top="59.8" Width="9.2" Height="23.0" Fill="#FF52607A"/>
+          <Rectangle Canvas.Left="66.7" Canvas.Top="62.1" Width="6.9" Height="18.4" Fill="#FF364156"/>
+          <Rectangle Canvas.Left="66.7" Canvas.Top="75.9" Width="6.9" Height="4.6" Fill="#FFEAB308"/>
+        </Canvas>
+
       </Canvas>
     </Grid>
   </StackPanel>
@@ -150,6 +189,12 @@ $sendBtn      = $win.FindName("SendQuickBtn")
 $spriteHost   = $win.FindName("SpriteHost")
 $spriteFlip   = $win.FindName("SpriteFlip")
 $spriteBounce = $win.FindName("SpriteBounce")
+$armBackRot   = $win.FindName("ArmBackRot")
+$armFrontRot  = $win.FindName("ArmFrontRot")
+$legLeftRot   = $win.FindName("LegLeftRot")
+$legRightRot  = $win.FindName("LegRightRot")
+$headRot      = $win.FindName("HeadRot")
+$headBob      = $win.FindName("HeadBob")
 $jawOffset    = $win.FindName("JawOffset")
 $eye          = $win.FindName("AnubisEye")
 
@@ -180,13 +225,17 @@ function Start-BgTask([string]$code, [hashtable]$params, [scriptblock]$onDone) {
     $iar = $ps.BeginInvoke()
     $watch = New-Object System.Windows.Threading.DispatcherTimer
     $watch.Interval = [TimeSpan]::FromMilliseconds(40)
+    $watch.Tag = @{ PS = $ps; IAR = $iar; Done = $onDone }
     $watch.Add_Tick({
-        if ($iar.IsCompleted) {
-            $watch.Stop()
+        param($sender, $e)
+        $t = $sender.Tag
+        if ($t -ne $null -and $t.IAR.IsCompleted) {
+            $sender.Stop()
             $res = $null
-            try { $res = $ps.EndInvoke($iar) } catch {}
-            $ps.Dispose()
-            if ($onDone -ne $null) { & $onDone $res }
+            $err = $null
+            try { $res = $t.PS.EndInvoke($t.IAR) } catch { $err = $_ }
+            $t.PS.Dispose()
+            if ($t.Done -ne $null) { & $t.Done $res $err }
         }
     })
     $watch.Start()
@@ -239,7 +288,7 @@ if ($resp.IsSuccessStatusCode) {
 $http.Dispose()
 '@
     Start-BgTask $code @{ BaseUrl = $BaseUrl; CleanText = $clean } {
-        param($r)
+        param($r, $err)
         $script:speaking = $false
         $jawOffset.Y = 0
         Set-EyeColor "#FBBF24"
@@ -268,7 +317,7 @@ $http.Dispose()
 return $raw
 '@
     Start-BgTask $code @{ Url = $url } {
-        param($res)
+        param($res, $err)
         $script:busy = $false
         Set-EyeColor "#FBBF24"
         if ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
@@ -293,7 +342,7 @@ function Send-QuickQuestion() {
     $promptBox.Visibility = [System.Windows.Visibility]::Collapsed
     $script:busy = $true
     Set-EyeColor "#38BDF8"
-    Show-Bubble "..." 20
+    Show-Bubble "..." 25
     $code = @'
 param($BaseUrl, $Question)
 Add-Type -AssemblyName System.Net.Http
@@ -313,15 +362,19 @@ if ($resp.IsSuccessStatusCode) {
     $raw = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
     $d = $raw | ConvertFrom-Json
     $out = [string]$d.choices[0].message.content
+} else {
+    throw "HTTP $($resp.StatusCode)"
 }
 $http.Dispose()
 return $out
 '@
     Start-BgTask $code @{ BaseUrl = $BaseUrl; Question = $q } {
-        param($res)
+        param($res, $err)
         $script:busy = $false
         Set-EyeColor "#FBBF24"
-        if ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
+        if ($err -ne $null) {
+            Show-Bubble "Erreur: $($err.Exception.Message)" 5
+        } elseif ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
             $ans = [string]$res[0]
             Show-Bubble $ans 12
             Play-AnubisVoice $ans
@@ -342,12 +395,12 @@ $promptIn.Add_KeyDown({
     }
 })
 
-# Drag fluide vs clic simple (mesure sur position fenetre)
+# Drag fluide vs clic simple
 $spriteHost.Add_MouseLeftButtonDown({
     param($s, $e)
     $script:dragging = $true
     $script:targetLeft = $null
-    $script:targetTop = $null
+    $script:targetTop  = $null
     $oldL = $win.Left
     $oldT = $win.Top
     try { $win.DragMove() } catch {}
@@ -387,34 +440,57 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mQuit)
 $spriteHost.ContextMenu = $ctx
 
-# Animation vivante (respiration, marche autonome sur le bureau, clignement, machoire)
+# Animation articulee complete (jambes, bras, tete, machoire, clignement)
 $animTimer = New-Object System.Windows.Threading.DispatcherTimer
-$animTimer.Interval = [TimeSpan]::FromMilliseconds(45)
+$animTimer.Interval = [TimeSpan]::FromMilliseconds(40)
 $animTimer.Add_Tick({
-    $script:animPhase += 0.14
-    if ($script:speaking) {
-        $jawOffset.Y = if ([Math]::Sin($script:animPhase * 2.8) -gt 0) { 2.5 } else { 0.0 }
-        $spriteBounce.Y = - [Math]::Abs([Math]::Sin($script:animPhase * 1.4)) * 3.0
-    } elseif ($script:targetLeft -ne $null -and -not $script:dragging -and $promptBox.Visibility -ne [System.Windows.Visibility]::Visible) {
+    $script:animPhase += 0.16
+    $isWalking = ($script:targetLeft -ne $null -and -not $script:dragging -and $promptBox.Visibility -ne [System.Windows.Visibility]::Visible)
+    if ($isWalking) {
         $dx = $script:targetLeft - $win.Left
         $dy = $script:targetTop  - $win.Top
         $dist = [Math]::Sqrt($dx*$dx + $dy*$dy)
         if ($dist -lt 4.0) {
             $script:targetLeft = $null
-            $script:targetTop = $null
-            $spriteBounce.Y = 0
+            $script:targetTop  = $null
+            $isWalking = $false
         } else {
-            $step = 2.6
+            $step = 2.8
             $win.Left += ($dx / $dist) * $step
             $win.Top  += ($dy / $dist) * $step
             if ($dx -lt -1) { $spriteFlip.ScaleX = -1 } elseif ($dx -gt 1) { $spriteFlip.ScaleX = 1 }
-            $spriteBounce.Y = - [Math]::Abs([Math]::Sin($script:animPhase * 1.8)) * 4.5
+            $swing = [Math]::Sin($script:animPhase * 1.9)
+            $legLeftRot.Angle  =  $swing * 22.0
+            $legRightRot.Angle = -$swing * 22.0
+            $armFrontRot.Angle =  $swing * 18.0
+            $armBackRot.Angle  = -$swing * 18.0
+            $headRot.Angle     =  $swing * 3.0
+            $headBob.Y         = -[Math]::Abs($swing) * 1.8
+            $spriteBounce.Y    = -[Math]::Abs($swing) * 4.0
         }
-    } else {
-        $spriteBounce.Y = [Math]::Sin($script:animPhase * 0.45) * 2.2
     }
-    # Clignement d'oeil occasionnel
-    if ($script:rng.Next(0, 140) -eq 1) {
+    if (-not $isWalking) {
+        $legLeftRot.Angle  = 0
+        $legRightRot.Angle = 0
+        if ($script:speaking) {
+            $t = $script:animPhase * 2.5
+            $jawOffset.Y       = if ([Math]::Sin($t) -gt 0) { 2.8 } else { 0.0 }
+            $headRot.Angle     = [Math]::Sin($t * 0.45) * 4.5
+            $headBob.Y         = [Math]::Sin($t * 0.7) * 1.5
+            $armFrontRot.Angle = -14.0 + [Math]::Sin($t * 0.6) * 12.0
+            $armBackRot.Angle  = 6.0 + [Math]::Cos($t * 0.5) * 6.0
+            $spriteBounce.Y    = -[Math]::Abs([Math]::Sin($t * 0.4)) * 2.5
+        } else {
+            $jawOffset.Y       = 0
+            $idle = [Math]::Sin($script:animPhase * 0.42)
+            $headRot.Angle     = $idle * 2.2
+            $headBob.Y         = $idle * 1.4
+            $armFrontRot.Angle = $idle * 4.5
+            $armBackRot.Angle  = -$idle * 4.5
+            $spriteBounce.Y    = $idle * 1.8
+        }
+    }
+    if ($script:rng.Next(0, 120) -eq 1) {
         $eye.Height = 1.5
     } elseif ($eye.Height -lt 4.6) {
         $eye.Height = 4.6
@@ -422,15 +498,15 @@ $animTimer.Add_Tick({
 })
 $animTimer.Start()
 
-# Patrouille autonome sur le bureau toutes les 10-22 secondes
+# Patrouille autonome sur le bureau toutes les 9-20 secondes
 $roamTimer = New-Object System.Windows.Threading.DispatcherTimer
-$roamTimer.Interval = [TimeSpan]::FromSeconds(12)
+$roamTimer.Interval = [TimeSpan]::FromSeconds(8)
 $roamTimer.Add_Tick({
-    $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(10, 22))
+    $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(9, 20))
     if ($script:dragging -or $promptBox.Visibility -eq [System.Windows.Visibility]::Visible) { return }
     $wa = [System.Windows.SystemParameters]::WorkArea
-    $nx = $win.Left + $script:rng.Next(-220, 221)
-    $ny = $win.Top  + $script:rng.Next(-110, 111)
+    $nx = $win.Left + $script:rng.Next(-240, 241)
+    $ny = $win.Top  + $script:rng.Next(-120, 121)
     $maxX = [Math]::Max($wa.Left + 20, $wa.Right - 220)
     $maxY = [Math]::Max($wa.Top + 40, $wa.Bottom - 200)
     $script:targetLeft = [Math]::Min($maxX, [Math]::Max($wa.Left + 20, $nx))
@@ -438,9 +514,17 @@ $roamTimer.Add_Tick({
 })
 $roamTimer.Start()
 
-# Boucle compagnon rapide et variable (5-11s client, cadence <35s serveur)
+# Premier commentaire spontane au bout de 3 secondes, puis boucle rapide <35s
+$firstTimer = New-Object System.Windows.Threading.DispatcherTimer
+$firstTimer.Interval = [TimeSpan]::FromSeconds(3)
+$firstTimer.Add_Tick({
+    $firstTimer.Stop()
+    Invoke-CompanionTick $false
+})
+$firstTimer.Start()
+
 $loopTimer = New-Object System.Windows.Threading.DispatcherTimer
-$loopTimer.Interval = [TimeSpan]::FromSeconds(6)
+$loopTimer.Interval = [TimeSpan]::FromSeconds(7)
 $loopTimer.Add_Tick({
     $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(5, 11))
     Invoke-CompanionTick $false
@@ -450,6 +534,7 @@ $loopTimer.Start()
 $win.Add_Closed({
     $animTimer.Stop()
     $roamTimer.Stop()
+    $firstTimer.Stop()
     $loopTimer.Stop()
     $pool.Close()
     $pool.Dispose()
