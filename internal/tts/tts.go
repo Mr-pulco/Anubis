@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,7 +85,172 @@ func generateMUID() string {
 	return strings.ToUpper(generateUUID())
 }
 
-// Synthesize génère un flux MP3 via edge-tts (voix neurales Microsoft), avec fallback WebSocket Go.
+const ttsWorkerScript = `
+import asyncio, base64, json, sys
+import edge_tts
+
+async def synth(text, voice, rate, pitch):
+    comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+    chunks = []
+    async for msg in comm.stream():
+        if msg["type"] == "audio":
+            chunks.append(msg["data"])
+    return b"".join(chunks)
+
+async def main():
+    sys.stdout.write(json.dumps({"ready": True}) + "\n")
+    sys.stdout.flush()
+    loop = asyncio.get_running_loop()
+    while True:
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            mp3 = await synth(req["text"], req["voice"], req["rate"], req["pitch"])
+            sys.stdout.write(json.dumps({"mp3": base64.b64encode(mp3).decode("ascii")}) + "\n")
+        except Exception as e:
+            sys.stdout.write(json.dumps({"error": str(e)}) + "\n")
+        sys.stdout.flush()
+
+asyncio.run(main())
+`
+
+type persistentTTS struct {
+	mu     sync.Mutex
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
+	ready  bool
+}
+
+var defaultTTSWorker = &persistentTTS{}
+
+func (w *persistentTTS) ensureStarted(ctx context.Context) error {
+	if w.ready && w.cmd != nil && w.cmd.ProcessState == nil {
+		return nil
+	}
+	py := "python"
+	if _, err := exec.LookPath(py); err != nil {
+		if _, err2 := exec.LookPath("py"); err2 == nil {
+			py = "py"
+		} else {
+			return errors.New("python introuvable")
+		}
+	}
+	args := []string{"-u", "-c", ttsWorkerScript}
+	if py == "py" {
+		args = append([]string{"-3"}, args...)
+	}
+	cmd := exec.Command(py, args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	br := bufio.NewReaderSize(stdoutPipe, 256*1024)
+	readyCh := make(chan error, 1)
+	go func() {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			readyCh <- err
+			return
+		}
+		var r struct {
+			Ready bool `json:"ready"`
+		}
+		if err := json.Unmarshal([]byte(line), &r); err != nil || !r.Ready {
+			readyCh <- errors.New("tts worker init failed")
+			return
+		}
+		readyCh <- nil
+	}()
+	select {
+	case err := <-readyCh:
+		if err != nil {
+			_ = cmd.Process.Kill()
+			return err
+		}
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		return ctx.Err()
+	case <-time.After(15 * time.Second):
+		_ = cmd.Process.Kill()
+		return errors.New("timeout init tts worker")
+	}
+	w.cmd = cmd
+	w.stdin = stdin
+	w.stdout = br
+	w.ready = true
+	return nil
+}
+
+func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.ensureStarted(ctx); err != nil {
+		return nil, err
+	}
+	reqLine, _ := json.Marshal(map[string]string{
+		"text":  text,
+		"voice": voiceID,
+		"rate":  rate,
+		"pitch": pitch,
+	})
+	if _, err := w.stdin.Write(append(reqLine, '\n')); err != nil {
+		w.ready = false
+		return nil, err
+	}
+	type respT struct {
+		MP3   string `json:"mp3"`
+		Error string `json:"error"`
+	}
+	resCh := make(chan respT, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		line, err := w.stdout.ReadString('\n')
+		if err != nil {
+			errCh <- err
+			return
+		}
+		var r respT
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			errCh <- err
+			return
+		}
+		resCh <- r
+	}()
+	select {
+	case err := <-errCh:
+		w.ready = false
+		return nil, err
+	case r := <-resCh:
+		if r.Error != "" {
+			return nil, errors.New(r.Error)
+		}
+		return base64.StdEncoding.DecodeString(r.MP3)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Warmup pré-démarre le worker Python TTS en arrière-plan pour supprimer la latence du 1er appel.
+func Warmup(ctx context.Context) {
+	defaultTTSWorker.mu.Lock()
+	defer defaultTTSWorker.mu.Unlock()
+	_ = defaultTTSWorker.ensureStarted(ctx)
+}
+
+// Synthesize génère un flux MP3 via le worker persistant edge-tts (faible latence), avec fallback CLI/WS.
 func Synthesize(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -99,6 +266,10 @@ func Synthesize(ctx context.Context, text, voiceID, rate, pitch string) ([]byte,
 	}
 	if pitch == "" {
 		pitch = "+0Hz"
+	}
+
+	if mp3, err := defaultTTSWorker.synth(ctx, text, voiceID, rate, pitch); err == nil && len(mp3) > 0 {
+		return mp3, nil
 	}
 
 	if mp3, err := synthesizeViaEdgeTTSCLI(ctx, text, voiceID, rate, pitch); err == nil && len(mp3) > 0 {

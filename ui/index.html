@@ -227,14 +227,10 @@
     }
     .mascot-btn:hover { color: var(--text); border-color: var(--border-strong); }
     .mascot-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-    .mascot-btn.listening { color: #38bdf8; border-color: #38bdf8; background: rgba(56, 189, 248, 0.16); animation: pulse 1s infinite; }
     .mascot .eye { fill: #fbbf24; transition: fill .2s ease; }
     .mascot .aura { fill: none; transition: fill .2s ease; }
     .mascot .jaw { transition: transform .08s steps(2, end); }
     .mascot.state-idle { animation: anubis-bob 3.2s ease-in-out infinite; }
-    .mascot.state-listening { animation: anubis-think .85s ease-in-out infinite; }
-    .mascot.state-listening .eye { fill: #38bdf8; }
-    .mascot.state-listening .aura { fill: rgba(56, 189, 248, 0.16); }
     .mascot.state-prefill { animation: anubis-think .9s ease-in-out infinite; }
     .mascot.state-prefill .eye { fill: #38bdf8; }
     .mascot.state-generating { animation: anubis-talk .42s steps(2, end) infinite; }
@@ -478,21 +474,23 @@
 
     /* === COLONNE PARAMÈTRES (GAUCHE) === */
     .settings-pane {
-      width: 280px; flex-shrink: 0;
+      width: 295px; flex-shrink: 0;
       border-right: 1px solid var(--border); background: var(--bg-elev);
       display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto;
     }
-    .settings-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; flex: 1; min-height: 0; }
-    .field { display: flex; flex-direction: column; gap: 5px; }
-    .field.field-grow { flex: 1; min-height: 110px; }
+    .settings-pane::-webkit-scrollbar { width: 6px; }
+    .settings-pane::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+    .settings-body { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 15px; flex: 0 0 auto; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.field-grow { flex: 0 0 auto; }
     .field label { font-family: var(--mono); font-size: 10.5px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .5px; }
     .field textarea {
-      width: 100%; flex: 1; min-height: 110px; resize: none;
+      width: 100%; min-height: 120px; resize: vertical;
       background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
       color: var(--text); padding: 8px 10px; font-family: var(--sans); font-size: 12.5px; line-height: 1.45; outline: none;
     }
     .field textarea:focus { border-color: var(--accent); }
-    .fields-stack { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+    .fields-stack { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
     .slider-head { display: flex; justify-content: space-between; align-items: center; }
     .slider-val { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
     .field input[type="range"] {
@@ -509,6 +507,7 @@
       border: 2px solid var(--bg-elev); cursor: pointer;
     }
     .settings-foot {
+      position: sticky; bottom: 0; z-index: 2; flex-shrink: 0;
       padding: 12px 16px; border-top: 1px solid var(--border); background: var(--bg-card);
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
@@ -802,7 +801,6 @@
     </svg>
     <div class="mascot-bar">
       <span id="mascotState" class="mascot-state">VEILLE</span>
-      <button id="btnMic" class="mascot-btn" onclick="toggleMic(event)" title="Parler à Anubis (Alt+M)">Parler</button>
       <button id="btnVoice" class="mascot-btn" onclick="toggleVoice(event)" title="Activer/couper la voix d'Anubis">Voix OFF</button>
     </div>
   </div>
@@ -1222,7 +1220,8 @@
 
                 if (voiceEnabled) {
                   speechBuf += piece;
-                  const cut = speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/);
+                  const cut = speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/)
+                    || (speechBuf.length >= 28 ? speechBuf.match(/^([\s\S]*?[,;:])([\s\S]*)$/) : null);
                   if (cut) {
                     speakText(cut[1]);
                     speechBuf = cut[2];
@@ -1380,12 +1379,9 @@
           <input id="voiceRateSlider" type="range" min="-40" max="50" step="5" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
           <div class="hw-row" style="margin-top:4px;"><span class="hw-k">Pitch voix</span><span class="hw-v" id="voicePitchVal">+0Hz</span></div>
           <input id="voicePitchSlider" type="range" min="-30" max="30" step="2" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
-          <div class="hw-row" style="margin-top:8px;"><span class="hw-k">Microphone (STT)</span><span class="hw-v" id="micActiveName">Défaut</span></div>
-          <select id="micSelect" onchange="onMicSelectChange()" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-family:var(--mono); font-size:10.5px;"></select>
         </div>`;
       populateVoiceSelect();
       syncVoiceTuneUI();
-      populateMicSelect();
     }
 
     function renderAgentTrace() {
@@ -1750,196 +1746,6 @@
       audioQueue.push({ epoch, txt, promise });
       processAudioQueue();
     }
-
-    // === RECONNAISSANCE VOCALE LOCALE (/v1/stt, compatible Firefox/Brave/Opera) ===
-    let micRecorder = null;
-    let micStream = null;
-    let micChunks = [];
-    let micRecording = false;
-    let selectedMicId = localStorage.getItem("anubis_mic_id") || "";
-    let micCtx = null;
-    let micMeterRaf = 0;
-
-    async function populateMicSelect() {
-      const sel = document.getElementById("micSelect");
-      const lbl = document.getElementById("micActiveName");
-      if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
-      try {
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        const mics = devs.filter(d => d.kind === "audioinput");
-        sel.innerHTML = `<option value="">Micro par défaut du système</option>` +
-          mics.map((m, i) => `<option value="${escapeHtml(m.deviceId)}" ${m.deviceId === selectedMicId ? "selected" : ""}>${escapeHtml(m.label || ("Microphone " + (i + 1)))}</option>`).join("");
-        const cur = mics.find(m => m.deviceId === selectedMicId);
-        if (lbl) lbl.textContent = cur && cur.label ? cur.label.slice(0, 22) : "Défaut";
-      } catch (_) {}
-    }
-
-    function onMicSelectChange() {
-      const sel = document.getElementById("micSelect");
-      if (!sel) return;
-      selectedMicId = sel.value;
-      localStorage.setItem("anubis_mic_id", selectedMicId);
-      populateMicSelect();
-    }
-
-    function stopMicMeter() {
-      if (micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = 0; }
-      if (micCtx) { try { micCtx.close(); } catch (_) {} micCtx = null; }
-    }
-
-    function startMicMeter(stream) {
-      stopMicMeter();
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        micCtx = new AC();
-        const src = micCtx.createMediaStreamSource(stream);
-        const an = micCtx.createAnalyser();
-        an.fftSize = 256;
-        src.connect(an);
-        const buf = new Uint8Array(an.frequencyBinCount);
-        const tick = () => {
-          if (!micRecording) return;
-          an.getByteTimeDomainData(buf);
-          let peak = 0;
-          for (let i = 0; i < buf.length; i++) {
-            const v = Math.abs(buf[i] - 128) / 128;
-            if (v > peak) peak = v;
-          }
-          const bars = Math.min(8, Math.round(peak * 18));
-          const meter = "▮".repeat(bars) + "▯".repeat(8 - bars);
-          const st = document.getElementById("mascotState");
-          if (st) st.textContent = `ÉCOUTE ${meter}`;
-          micMeterRaf = requestAnimationFrame(tick);
-        };
-        tick();
-      } catch (_) {}
-    }
-
-    let nativeMicMode = false;
-
-    function handleSpokenText(spoken) {
-      if (!spoken) {
-        showMascotBubble("Je n'ai rien entendu (vérifie le micro Windows).", 3500);
-        setMascotState("idle", "VEILLE");
-        return;
-      }
-      if (!voiceEnabled) {
-        voiceEnabled = true;
-        localStorage.setItem("anubis_voice", "1");
-        refreshVoiceBtn();
-      }
-      const input = document.getElementById("promptInput");
-      input.value = spoken;
-      sendChat();
-    }
-
-    async function toggleMic(e) {
-      if (e) e.stopPropagation();
-      const btn = document.getElementById("btnMic");
-      if (micRecording && nativeMicMode) {
-        micRecording = false;
-        nativeMicMode = false;
-        if (btn) { btn.classList.remove("listening"); btn.textContent = "Parler"; }
-        setMascotState("prefill", "TRANSCRIT");
-        showMascotBubble("Transcription...", 2500);
-        try {
-          const res = await fetch("/v1/stt/record/stop", { method: "POST" });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-          handleSpokenText((data.text || "").trim());
-        } catch (err) {
-          showMascotBubble("Erreur STT : " + err.message, 4500);
-          setMascotState("error", "ERREUR");
-        }
-        return;
-      }
-      if (micRecording && micRecorder) {
-        micRecording = false;
-        stopMicMeter();
-        if (btn) { btn.classList.remove("listening"); btn.textContent = "Parler"; }
-        setMascotState("prefill", "TRANSCRIT");
-        try { micRecorder.stop(); } catch (_) {}
-        return;
-      }
-      stopVoice();
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          const audioConstraints = {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          };
-          if (selectedMicId) audioConstraints.deviceId = { exact: selectedMicId };
-          micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-          populateMicSelect();
-          const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-            ? "audio/webm;codecs=opus"
-            : (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus") ? "audio/ogg;codecs=opus" : "");
-          micChunks = [];
-          micRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
-          micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
-          micRecorder.onstop = async () => {
-            stopMicMeter();
-            if (micStream) {
-              micStream.getTracks().forEach(t => t.stop());
-              micStream = null;
-            }
-            const blobType = micRecorder.mimeType || "audio/webm";
-            const audioBlob = new Blob(micChunks, { type: blobType });
-            if (audioBlob.size < 400) {
-              showMascotBubble("Audio trop court.", 2500);
-              setMascotState("idle", "VEILLE");
-              return;
-            }
-            showMascotBubble("Transcription...", 2500);
-            try {
-              const res = await fetch("/v1/stt", {
-                method: "POST",
-                headers: { "Content-Type": blobType },
-                body: audioBlob
-              });
-              const data = await res.json();
-              if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-              handleSpokenText((data.text || "").trim());
-            } catch (err) {
-              showMascotBubble("Erreur STT : " + err.message, 4500);
-              setMascotState("error", "ERREUR");
-            }
-          };
-          micRecorder.start(250);
-          micRecording = true;
-          nativeMicMode = false;
-          if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
-          setMascotState("listening", "ÉCOUTE");
-          startMicMeter(micStream);
-          showMascotBubble("Je t'écoute... (clique sur Stop pour envoyer)", 6000);
-          return;
-        } catch (_) {
-          // Fallback silencieux vers la capture micro Windows native côté serveur Go
-        }
-      }
-      try {
-        const res = await fetch("/v1/stt/record/start", { method: "POST" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-        micRecording = true;
-        nativeMicMode = true;
-        if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
-        setMascotState("listening", "ÉCOUTE WIN");
-        showMascotBubble("Écoute Windows directe... (clique sur Stop pour envoyer)", 6000);
-      } catch (err) {
-        showMascotBubble("Micro refusé : " + err.message, 4000);
-        setMascotState("error", "ERREUR");
-      }
-    }
-
-    window.addEventListener("keydown", (e) => {
-      if (e.altKey && (e.key === "m" || e.key === "M")) {
-        e.preventDefault();
-        toggleMic();
-      }
-    });
 
     function showMascotBubble(text, ms = 4200) {
       const b = document.getElementById("mascotBubble");

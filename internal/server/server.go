@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"anubis/internal/passeur"
 	"anubis/internal/presets"
 	"anubis/internal/reclaimer"
-	"anubis/internal/stt"
 	"anubis/internal/telemetry"
 	"anubis/internal/tts"
 	"anubis/ui"
@@ -34,8 +32,6 @@ type Server struct {
 	telemetry   *telemetry.Collector
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
-	sttEngine   *stt.Engine
-	nativeRec   *stt.NativeRecorder
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -63,8 +59,6 @@ func New(
 		presets:   pm,
 		reclaimer: rec,
 		telemetry: tel,
-		sttEngine: stt.NewEngine(),
-		nativeRec: stt.NewNativeRecorder(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -100,9 +94,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
-	s.mux.HandleFunc("POST /v1/stt", s.handleSTT)
-	s.mux.HandleFunc("POST /v1/stt/record/start", s.handleSTTRecordStart)
-	s.mux.HandleFunc("POST /v1/stt/record/stop", s.handleSTTRecordStop)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -724,6 +715,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleTTSVoices(w http.ResponseWriter, _ *http.Request) {
+	go tts.Warmup(context.Background())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"voices": tts.AvailableVoices(),
 	})
@@ -749,68 +741,6 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(mp3)
-}
-
-func (s *Server) handleSTT(w http.ResponseWriter, r *http.Request) {
-	if s.sttEngine == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "STT non initialisé"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	ext := ".webm"
-	ct := strings.ToLower(r.Header.Get("Content-Type"))
-	switch {
-	case strings.Contains(ct, "ogg"):
-		ext = ".ogg"
-	case strings.Contains(ct, "wav"):
-		ext = ".wav"
-	case strings.Contains(ct, "mp4"), strings.Contains(ct, "m4a"):
-		ext = ".m4a"
-	}
-	txt, err := s.sttEngine.Transcribe(r.Context(), body, ext)
-	if err != nil {
-		log.Printf("[STT] erreur (%d octets, %s): %v", len(body), ext, err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	log.Printf("[STT] %d octets (%s) -> %q", len(body), ext, txt)
-	writeJSON(w, http.StatusOK, map[string]string{"text": txt})
-}
-
-func (s *Server) handleSTTRecordStart(w http.ResponseWriter, _ *http.Request) {
-	if s.nativeRec == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Capture native indisponible"})
-		return
-	}
-	if err := s.nativeRec.Start(); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "recording"})
-}
-
-func (s *Server) handleSTTRecordStop(w http.ResponseWriter, r *http.Request) {
-	if s.nativeRec == nil || s.sttEngine == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "STT natif indisponible"})
-		return
-	}
-	wav, peak, err := s.nativeRec.Stop()
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	txt, err := s.sttEngine.Transcribe(r.Context(), wav, ".wav")
-	if err != nil {
-		log.Printf("[STT-Win] erreur (%d octets, peak=%.4f): %v", len(wav), peak, err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	log.Printf("[STT-Win] %d octets (peak=%.4f) -> %q", len(wav), peak, txt)
-	writeJSON(w, http.StatusOK, map[string]any{"text": txt, "peak": peak})
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
@@ -840,9 +770,6 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 	select {
 	case <-ctx.Done():
-		if s.sttEngine != nil {
-			s.sttEngine.Close()
-		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		if err := httpSrv.Shutdown(shutCtx); err != nil {
