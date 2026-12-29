@@ -35,6 +35,7 @@ extern int  anubis_llama_tokenize(const char* text, int32_t* out_tokens, uint32_
 extern int  anubis_llama_token_to_piece(int32_t token, char* out_buf, uint32_t buf_size, int32_t* out_len);
 extern int  anubis_llama_is_eos(int32_t token);
 extern int  anubis_llama_kv_clear(void);
+extern int  anubis_llama_kv_truncate(int32_t pos);
 extern int  anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch);
 extern int  anubis_llama_prefill(const int32_t* tokens, uint32_t count);
 extern int  anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token);
@@ -249,9 +250,9 @@ ANUBIS_API int32_t anubis_load_model(const char* model_path, const char* llama_d
         anubis_cudrv_destroy_pool(&g_state.db_pool);
         g_state.stats.cuda_active = 0;
     }
-    /* Garde-fou VRAM 4 Go : si d'autres apps occupent de la VRAM (< 3500 Mo libres),
-       plafonne n_ctx à 8192 pour éviter CUDA error: out of memory. */
-    if (vram_free > 0 && vram_free < 3500ULL * 1024ULL * 1024ULL && n_ctx > 8192) {
+    /* Garde-fou VRAM 4 Go : plafonne n_ctx à 8192 si VRAM libre < 3800 Mo
+       pour laisser la place à n_rs_seq=2 et ctx_mtp sur GPU sans OOM. */
+    if (vram_free > 0 && vram_free < 3800ULL * 1024ULL * 1024ULL && n_ctx > 8192) {
         n_ctx = 8192;
     }
     int rc = anubis_llama_load(model_path, llama_dll_path, n_gpu_layers, n_ctx, n_threads);
@@ -282,6 +283,10 @@ ANUBIS_API int32_t anubis_is_eos(int32_t token) {
 
 ANUBIS_API int32_t anubis_kv_clear(void) {
     return anubis_llama_kv_clear();
+}
+
+ANUBIS_API int32_t anubis_kv_truncate(int32_t pos) {
+    return anubis_llama_kv_truncate(pos);
 }
 
 ANUBIS_API int32_t anubis_set_threads(uint32_t n_threads, uint32_t n_threads_batch) {

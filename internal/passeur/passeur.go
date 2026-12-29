@@ -528,26 +528,26 @@ func (p *Passeur) generateWithLlamaOnThread(
 		return GenerateResult{}, fmt.Errorf("passeur: prompt vide après tokenisation llama.dll")
 	}
 
-	// L'Embaumement incrémental : si l'historique existant est un préfixe exact du nouveau prompt,
-	// on réutilise le cache KV/GDN déjà en VRAM et on ne prefill QUE le delta !
+	// L'Embaumement incrémental (Longest Common Prefix) : réutilise le maximum de KV/GDN déjà en VRAM
 	p.mu.Lock()
-	reuseLen := 0
-	if len(p.kvTokens) > 0 && len(toks) > len(p.kvTokens) {
-		match := true
-		for i := range p.kvTokens {
-			if p.kvTokens[i] != toks[i] {
-				match = false
-				break
-			}
-		}
-		if match {
-			reuseLen = len(p.kvTokens)
-		}
+	lcp := 0
+	limit := len(p.kvTokens)
+	if len(toks)-1 < limit {
+		limit = len(toks) - 1
 	}
-	if reuseLen == 0 {
+	for lcp < limit && p.kvTokens[lcp] == toks[lcp] {
+		lcp++
+	}
+	reuseLen := 0
+	if lcp > 0 && lcp == len(p.kvTokens) {
+		reuseLen = lcp
+	} else if lcp > 16 && p.bridge.KVTruncate(int32(lcp)) {
+		reuseLen = lcp
+	} else {
 		p.bridge.KVClear()
 		p.kvTokens = nil
-	} else {
+	}
+	if reuseLen > 0 {
 		log.Printf("[Embaumement] KV/GDN réutilisé: %d/%d tokens (delta prefill=%d)", reuseLen, len(toks), len(toks)-reuseLen)
 	}
 	p.mu.Unlock()
