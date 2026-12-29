@@ -178,20 +178,51 @@
     .icon-btn {
       border: 1px solid var(--border); background: var(--bg-card); color: var(--text-soft);
       font-size: 12px; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     }
     .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .icon-btn.active { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+    .icon-btn.icon-only { padding: 5px 7px; }
+
+    /* === MASCOTTE ANUBIS PIXEL ART === */
+    .mascot-wrap {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 2px 8px 2px 4px; border-radius: 8px;
+      background: var(--bg-card); border: 1px solid var(--border);
+    }
+    .mascot { width: 26px; height: 26px; display: block; image-rendering: pixelated; transition: transform .2s ease; }
+    .mascot-state {
+      font-family: var(--mono); font-size: 9.5px; letter-spacing: .7px;
+      text-transform: uppercase; color: var(--text-muted); min-width: 48px;
+    }
+    .mascot .eye { fill: var(--accent); transition: fill .2s ease; }
+    .mascot .aura { fill: none; transition: fill .2s ease; }
+    .mascot.state-idle { animation: anubis-bob 3.2s ease-in-out infinite; }
+    .mascot.state-prefill { animation: anubis-think .9s ease-in-out infinite; }
+    .mascot.state-prefill .eye { fill: #38bdf8; }
+    .mascot.state-generating { animation: anubis-talk .38s steps(2, end) infinite; }
+    .mascot.state-generating .eye { fill: #4ade80; }
+    .mascot.state-agent { animation: anubis-talk .34s steps(2, end) infinite; }
+    .mascot.state-agent .eye { fill: #c084fc; }
+    .mascot.state-agent .aura { fill: rgba(192, 132, 252, 0.25); }
+    .mascot.state-hot { animation: anubis-shake .45s ease-in-out infinite; }
+    .mascot.state-hot .eye { fill: #fb923c; }
+    .mascot.state-stopped .eye { fill: var(--text-muted); }
+    .mascot.state-error { animation: anubis-shake .3s ease-in-out 2; }
+    .mascot.state-error .eye { fill: #f87171; }
+    @keyframes anubis-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+    @keyframes anubis-think { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-1px) scale(1.04); } }
+    @keyframes anubis-talk { 0% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+    @keyframes anubis-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
 
     /* === MAIN BODY === */
-    .main { display: grid; grid-template-columns: 290px 1fr 336px; height: 100%; min-height: 0; }
-    .main.no-settings { grid-template-columns: 0px 1fr 336px; }
+    .main { display: flex; height: 100%; min-height: 0; overflow: hidden; }
     .main.no-settings .settings-pane { display: none; }
-    .main.no-inspector { grid-template-columns: 290px 1fr 0px; }
     .main.no-inspector .inspector { display: none; }
-    .main.no-settings.no-inspector { grid-template-columns: 0px 1fr 0px; }
-    @media (max-width: 1120px) { .main { grid-template-columns: 1fr; } .settings-pane, .inspector { display: none; } }
+    @media (max-width: 1120px) { .settings-pane, .inspector { display: none; } }
 
     /* === CHAT === */
-    .chat-col { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+    .chat-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; min-height: 0; }
     .chat-feed {
       flex: 1; overflow-y: auto; padding: 28px 24px 20px;
       display: flex; flex-direction: column; gap: 18px;
@@ -333,6 +364,7 @@
 
     /* === INSPECTOR SIDEBAR === */
     .inspector {
+      width: 336px; flex-shrink: 0;
       border-left: 1px solid var(--border); background: var(--bg-elev);
       display: flex; flex-direction: column; height: 100%; min-height: 0;
     }
@@ -370,19 +402,36 @@
 
     /* === COLONNE PARAMÈTRES (GAUCHE) === */
     .settings-pane {
+      width: 280px; flex-shrink: 0;
       border-right: 1px solid var(--border); background: var(--bg-elev);
       display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto;
     }
-    .settings-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+    .settings-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; flex: 1; min-height: 0; }
     .field { display: flex; flex-direction: column; gap: 5px; }
+    .field.field-grow { flex: 1; min-height: 110px; }
     .field label { font-family: var(--mono); font-size: 10.5px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .5px; }
-    .field textarea, .field input {
-      width: 100%; background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-      color: var(--text); padding: 7px 9px; font-family: var(--mono); font-size: 12px; outline: none;
+    .field textarea {
+      width: 100%; flex: 1; min-height: 110px; resize: none;
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); padding: 8px 10px; font-family: var(--sans); font-size: 12.5px; line-height: 1.45; outline: none;
     }
-    .field textarea { resize: vertical; min-height: 115px; font-family: var(--sans); line-height: 1.45; }
-    .field textarea:focus, .field input:focus { border-color: var(--accent); }
-    .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field textarea:focus { border-color: var(--accent); }
+    .fields-stack { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+    .slider-head { display: flex; justify-content: space-between; align-items: center; }
+    .slider-val { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .field input[type="range"] {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 999px;
+      accent-color: var(--accent); cursor: pointer; outline: none; margin: 2px 0;
+    }
+    .field input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 13px; height: 13px;
+      border-radius: 50%; background: var(--accent); border: 2px solid var(--bg-elev); cursor: pointer;
+    }
+    .field input[type="range"]::-moz-range-thumb {
+      width: 13px; height: 13px; border-radius: 50%; background: var(--accent);
+      border: 2px solid var(--bg-elev); cursor: pointer;
+    }
     .settings-foot {
       padding: 12px 16px; border-top: 1px solid var(--border); background: var(--bg-card);
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
@@ -394,6 +443,41 @@
   <div class="shell">
     <header class="topbar">
       <div class="brand">
+        <button id="btnSettings" class="icon-btn icon-only active" onclick="toggleSettings()" title="Paramètres" aria-label="Paramètres">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <div class="mascot-wrap" title="Mascotte Anubis">
+          <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-label="Mascotte Anubis">
+            <!-- Aura optionnelle -->
+            <rect class="aura" x="1" y="0" width="14" height="16" rx="2"/>
+            <!-- Oreilles pointues chacal -->
+            <rect x="3" y="0" width="2" height="5" fill="#181a1f"/>
+            <rect x="11" y="0" width="2" height="5" fill="#181a1f"/>
+            <rect x="4" y="1" width="1" height="3" fill="#d4a843"/>
+            <rect x="11" y="1" width="1" height="3" fill="#d4a843"/>
+            <!-- Crâne & joues -->
+            <rect x="3" y="5" width="10" height="6" fill="#1f232a"/>
+            <rect x="4" y="4" width="8" height="1" fill="#1f232a"/>
+            <!-- Bandeau or -->
+            <rect x="4" y="5" width="8" height="1" fill="#d4a843"/>
+            <!-- Yeux réactifs -->
+            <rect class="eye" x="5" y="7" width="2" height="2"/>
+            <rect class="eye" x="9" y="7" width="2" height="2"/>
+            <!-- Museau allongé -->
+            <rect x="5" y="10" width="6" height="3" fill="#14161a"/>
+            <rect x="7" y="10" width="2" height="1" fill="#2f3540"/>
+            <rect x="7" y="12" width="2" height="1" fill="#d4a843"/>
+            <!-- Collier égyptien -->
+            <rect x="2" y="13" width="12" height="2" fill="#d4a843"/>
+            <rect x="4" y="14" width="2" height="1" fill="#3b82f6"/>
+            <rect x="7" y="14" width="2" height="1" fill="#ef4444"/>
+            <rect x="10" y="14" width="2" height="1" fill="#3b82f6"/>
+          </svg>
+          <span id="mascotState" class="mascot-state">VEILLE</span>
+        </div>
         <span id="sseDot" class="brand-dot"></span>
         <span class="brand-name">ANUBIS</span>
         <span id="m_preset" class="brand-preset">—</span>
@@ -420,8 +504,7 @@
           <button class="theme-btn" data-set-theme="zinc-dark">Neutre</button>
           <button class="theme-btn" data-set-theme="mist-light">Clair</button>
         </div>
-        <button class="icon-btn" onclick="toggleSettings()">Paramètres</button>
-        <button class="icon-btn" onclick="toggleInspector()">Inspecteur</button>
+        <button id="btnInspector" class="icon-btn active" onclick="toggleInspector()">Inspecteur</button>
       </div>
     </header>
 
@@ -434,34 +517,34 @@
           </div>
         </div>
         <div class="settings-body">
-          <div class="field">
+          <div class="field field-grow">
             <label for="cfgSysPrompt">System Prompt</label>
             <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
           </div>
-          <div class="fields-grid">
+          <div class="fields-stack">
             <div class="field">
-              <label for="cfgTemp">Température</label>
-              <input id="cfgTemp" type="number" step="0.05" min="0" max="2" />
+              <div class="slider-head"><label for="cfgTemp">Température</label><span id="valTemp" class="slider-val">0.20</span></div>
+              <input id="cfgTemp" type="range" step="0.05" min="0" max="2" oninput="updateSliderLabel('cfgTemp','valTemp',2)" />
             </div>
             <div class="field">
-              <label for="cfgTopP">Top-P</label>
-              <input id="cfgTopP" type="number" step="0.05" min="0.05" max="1" />
+              <div class="slider-head"><label for="cfgTopP">Top-P</label><span id="valTopP" class="slider-val">0.90</span></div>
+              <input id="cfgTopP" type="range" step="0.05" min="0.05" max="1" oninput="updateSliderLabel('cfgTopP','valTopP',2)" />
             </div>
             <div class="field">
-              <label for="cfgRep">Repeat Pen.</label>
-              <input id="cfgRep" type="number" step="0.02" min="1" max="2" />
+              <div class="slider-head"><label for="cfgRep">Repeat Pen.</label><span id="valRep" class="slider-val">1.10</span></div>
+              <input id="cfgRep" type="range" step="0.02" min="1" max="2" oninput="updateSliderLabel('cfgRep','valRep',2)" />
             </div>
             <div class="field">
-              <label for="cfgMaxTok">Max Tokens</label>
-              <input id="cfgMaxTok" type="number" step="128" min="64" max="8192" />
+              <div class="slider-head"><label for="cfgMaxTok">Max Tokens</label><span id="valMaxTok" class="slider-val">4096</span></div>
+              <input id="cfgMaxTok" type="range" step="128" min="64" max="8192" oninput="updateSliderLabel('cfgMaxTok','valMaxTok',0)" />
             </div>
             <div class="field">
-              <label for="cfgThreads">Threads CPU</label>
-              <input id="cfgThreads" type="number" step="1" min="1" max="16" />
+              <div class="slider-head"><label for="cfgThreads">Threads CPU</label><span id="valThreads" class="slider-val">7</span></div>
+              <input id="cfgThreads" type="range" step="1" min="1" max="16" oninput="updateSliderLabel('cfgThreads','valThreads',0)" />
             </div>
             <div class="field">
-              <label for="cfgCtx">Contexte Max</label>
-              <input id="cfgCtx" type="number" step="1024" min="1024" max="32768" />
+              <div class="slider-head"><label for="cfgCtx">Contexte Max</label><span id="valCtx" class="slider-val">16384</span></div>
+              <input id="cfgCtx" type="range" step="1024" min="1024" max="32768" oninput="updateSliderLabel('cfgCtx','valCtx',0)" />
             </div>
           </div>
         </div>
@@ -530,11 +613,22 @@
     applyTheme(localStorage.getItem("anubis_theme") || "cool-grey");
 
     function toggleSettings() {
-      document.getElementById("mainGrid").classList.toggle("no-settings");
+      const hidden = document.getElementById("mainGrid").classList.toggle("no-settings");
+      document.getElementById("btnSettings").classList.toggle("active", !hidden);
     }
 
     function toggleInspector() {
-      document.getElementById("mainGrid").classList.toggle("no-inspector");
+      const hidden = document.getElementById("mainGrid").classList.toggle("no-inspector");
+      document.getElementById("btnInspector").classList.toggle("active", !hidden);
+    }
+
+    let mascotManualState = "idle";
+    function setMascotState(state, label) {
+      mascotManualState = state;
+      const svg = document.getElementById("anubisMascot");
+      const st = document.getElementById("mascotState");
+      if (svg) svg.setAttribute("class", "mascot state-" + state);
+      if (st && label) st.textContent = label;
     }
 
     // === HISTORIQUE DE COMMANDES (Flèche Haut / Bas) ===
@@ -850,7 +944,9 @@
 
       const t0 = performance.now();
       let tFirst = 0, tokenCount = 0, fullReply = "", aborted = false;
+      const isAgent = document.getElementById("agentToggle").checked;
       document.getElementById("liveNote").textContent = "Prefill...";
+      setMascotState("prefill", "PREFILL");
 
       try {
         const res = await fetch("/v1/chat/completions", {
@@ -861,7 +957,7 @@
             model: "anubis",
             stream: true,
             enable_thinking: document.getElementById("thinkToggle").checked,
-            agent_mode: document.getElementById("agentToggle").checked,
+            agent_mode: isAgent,
             messages
           })
         });
@@ -884,7 +980,10 @@
               const piece = obj.choices?.[0]?.delta?.content || "";
               if (piece) {
                 const now = performance.now();
-                if (tokenCount === 0) tFirst = now;
+                if (tokenCount === 0) {
+                  tFirst = now;
+                  setMascotState(isAgent ? "agent" : "generating", isAgent ? "AGENT" : "ACTIF");
+                }
                 tokenCount++;
                 fullReply += piece;
                 bot.wrap.dataset.raw = fullReply;
@@ -910,14 +1009,17 @@
           aborted = true;
           bot.stat.textContent += " · stoppé";
           document.getElementById("liveNote").innerHTML = `Stoppé (<b>${tokenCount}</b> toks)`;
+          setMascotState("stopped", "STOP");
         } else {
           bot.bubble.textContent = "[Erreur] " + e.message;
+          setMascotState("error", "ERREUR");
         }
       } finally {
         if (fullReply) messages.push({ role: "assistant", content: fullReply });
         if (!aborted && tokenCount > 0) {
           const avg = tokenCount > 1 ? (tokenCount - 1) / Math.max(0.001, (performance.now() - tFirst) / 1000) : 0;
           document.getElementById("liveNote").innerHTML = `<b>${avg.toFixed(1)} tok/s</b> · ${tokenCount} toks`;
+          setMascotState("idle", "VEILLE");
         }
         abortCtrl = null;
         setGenerating(false);
@@ -974,6 +1076,11 @@
       syncSettingsFields();
     }
 
+    function updateSliderLabel(inputId, labelId, decimals) {
+      const v = parseFloat(document.getElementById(inputId).value);
+      if (!isNaN(v)) document.getElementById(labelId).textContent = v.toFixed(decimals);
+    }
+
     function syncSettingsFields() {
       const p = presetsCache.find(x => x.id === activePreset);
       if (!p) return;
@@ -985,6 +1092,12 @@
       document.getElementById("cfgMaxTok").value = p.thinking.max_output_tokens;
       document.getElementById("cfgThreads").value = p.thermal.max_cpu_threads;
       document.getElementById("cfgCtx").value = p.compactor.max_context_tokens;
+      updateSliderLabel("cfgTemp", "valTemp", 2);
+      updateSliderLabel("cfgTopP", "valTopP", 2);
+      updateSliderLabel("cfgRep", "valRep", 2);
+      updateSliderLabel("cfgMaxTok", "valMaxTok", 0);
+      updateSliderLabel("cfgThreads", "valThreads", 0);
+      updateSliderLabel("cfgCtx", "valCtx", 0);
     }
 
     async function saveSettings() {
@@ -1068,6 +1181,14 @@
         cEl.className = "v " + tempClass(c, 70, 84, 92);
 
         document.getElementById("m_preset").textContent = s.active_preset || "—";
+
+        if (!abortCtrl && mascotManualState !== "error") {
+          if (g >= 83 || c >= 90) {
+            setMascotState("hot", "CHAUD");
+          } else if (mascotManualState === "hot") {
+            setMascotState("idle", "VEILLE");
+          }
+        }
       };
     }
 
