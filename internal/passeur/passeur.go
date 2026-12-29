@@ -420,33 +420,58 @@ func (p *Passeur) generateWithLlama(
 		generated   int
 		curTok      = toks[len(toks)-1]
 	)
+	history := append([]int32(nil), toks...)
 
-	for i := 0; i < maxTokens; i++ {
+	for generated < maxTokens {
 		if err := ctx.Err(); err != nil {
 			return GenerateResult{}, err
 		}
-		nextTok, err := p.bridge.DecodeStep(curTok, topK, threads, preset.Sampling.Temperature, preset.Sampling.TopP)
+
+		// Speculative decoding exact ngram-mod (draft_n_max = 2) : vérifie jusqu'à 3 tokens en 1 seule passe DDR4
+		batchIn := []int32{curTok}
+		if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
+			batchIn = append(batchIn, draft...)
+			p.specProposed.Add(uint64(len(draft)))
+		}
+
+		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature)
 		if err != nil {
 			return GenerateResult{}, err
 		}
-		if p.bridge.IsEOS(nextTok) {
-			break
+		if len(accepted) > 1 {
+			p.specAccepted.Add(uint64(len(accepted) - 1))
 		}
-		piece, _ := p.bridge.TokenToPiece(nextTok)
-		if strings.Contains(piece, "<|im_end|>") || strings.Contains(piece, "<|endoftext|>") {
-			break
-		}
-		if i == 0 {
-			ttftMs = float64(time.Since(tStart).Microseconds()) / 1000.0
-			decodeStart = time.Now()
-		}
-		outBuf.WriteString(piece)
-		generated++
-		curTok = nextTok
-		if onToken != nil && piece != "" {
-			if err := onToken(piece); err != nil {
-				return GenerateResult{}, err
+
+		hitEOS := false
+		for _, nextTok := range accepted {
+			if p.bridge.IsEOS(nextTok) {
+				hitEOS = true
+				break
 			}
+			piece, _ := p.bridge.TokenToPiece(nextTok)
+			if strings.Contains(piece, "<|im_end|>") || strings.Contains(piece, "<|endoftext|>") {
+				hitEOS = true
+				break
+			}
+			if generated == 0 {
+				ttftMs = float64(time.Since(tStart).Microseconds()) / 1000.0
+				decodeStart = time.Now()
+			}
+			outBuf.WriteString(piece)
+			history = append(history, nextTok)
+			generated++
+			curTok = nextTok
+			if onToken != nil && piece != "" {
+				if err := onToken(piece); err != nil {
+					return GenerateResult{}, err
+				}
+			}
+			if generated >= maxTokens {
+				break
+			}
+		}
+		if hitEOS {
+			break
 		}
 	}
 

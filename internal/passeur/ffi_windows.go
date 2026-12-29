@@ -76,6 +76,7 @@ type NativeBridge struct {
 	procStateLoad    *syscall.LazyProc
 	procPrefill      *syscall.LazyProc
 	procDecodeStep   *syscall.LazyProc
+	procDecodeSpec   *syscall.LazyProc
 	procPreheat      *syscall.LazyProc
 	procEvict        *syscall.LazyProc
 	procDecay        *syscall.LazyProc
@@ -130,6 +131,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procStateLoad:    dll.NewProc("anubis_state_load"),
 		procPrefill:      dll.NewProc("anubis_prefill_chunk"),
 		procDecodeStep:   dll.NewProc("anubis_decode_step"),
+		procDecodeSpec:   dll.NewProc("anubis_decode_speculative"),
 		procPreheat:      dll.NewProc("anubis_preheat_experts"),
 		procEvict:        dll.NewProc("anubis_evict_cold_experts"),
 		procDecay:        dll.NewProc("anubis_decay_frequencies"),
@@ -302,6 +304,32 @@ func (b *NativeBridge) DecodeStep(inputToken int32, topK, threads uint32, temp, 
 		return 0, fmt.Errorf("anubis_decode_step erreur ABI %d", int32(r))
 	}
 	return outToken, nil
+}
+
+func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]int32, error) {
+	if len(inputTokens) == 0 {
+		return nil, nil
+	}
+	out := make([]int32, len(inputTokens))
+	var accepted uint32
+	tempMilli := uint32(temp * 1000.0)
+
+	var pinner runtime.Pinner
+	pinner.Pin(&inputTokens[0])
+	pinner.Pin(&out[0])
+	defer pinner.Unpin()
+
+	r, _, _ := b.procDecodeSpec.Call(
+		uintptr(unsafe.Pointer(&inputTokens[0])),
+		uintptr(len(inputTokens)),
+		uintptr(tempMilli),
+		uintptr(unsafe.Pointer(&out[0])),
+		uintptr(unsafe.Pointer(&accepted)),
+	)
+	if int32(r) != 0 {
+		return nil, fmt.Errorf("anubis_decode_speculative erreur ABI %d", int32(r))
+	}
+	return out[:accepted], nil
 }
 
 func (b *NativeBridge) Preheat(experts []uint32, vramBudgetMB uint32, cancelFlag *atomic.Int32) (uint32, error) {

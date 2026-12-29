@@ -145,6 +145,8 @@ typedef int32_t              (*pfn_llama_tokenize)(const llama_vocab* vocab, con
 typedef int32_t              (*pfn_llama_token_to_piece)(const llama_vocab* vocab, llama_token token,
                                                          char* buf, int32_t length, int32_t lstrip, bool special);
 typedef llama_batch          (*pfn_llama_batch_get_one)(llama_token* tokens, int32_t n_tokens);
+typedef llama_batch          (*pfn_llama_batch_init)(int32_t n_tokens, int32_t embd, int32_t n_seq_max);
+typedef void                 (*pfn_llama_batch_free)(llama_batch batch);
 typedef int32_t              (*pfn_llama_decode)(llama_context* ctx, llama_batch batch);
 typedef float*               (*pfn_llama_get_logits_ith)(llama_context* ctx, int32_t i);
 typedef size_t               (*pfn_llama_state_get_size)(llama_context* ctx);
@@ -152,6 +154,7 @@ typedef size_t               (*pfn_llama_state_get_data)(llama_context* ctx, uin
 typedef size_t               (*pfn_llama_state_set_data)(llama_context* ctx, const uint8_t* src, size_t size);
 typedef llama_memory_t       (*pfn_llama_get_memory)(const llama_context* ctx);
 typedef void                 (*pfn_llama_memory_clear)(llama_memory_t mem, bool data);
+typedef bool                 (*pfn_llama_memory_seq_rm)(llama_memory_t mem, llama_seq_id seq_id, llama_pos p0, llama_pos p1);
 
 typedef struct {
 #ifdef _WIN32
@@ -163,8 +166,11 @@ typedef struct {
     const llama_vocab* vocab;
     int32_t n_vocab;
     llama_token eos_token;
+    llama_pos n_past;
     uint32_t prng;
     llama_model_tensor_buft_override cmoe_overrides[3];
+    llama_batch spec_batch;
+    int spec_batch_ready;
 
     pfn_llama_backend_init backend_init;
     pfn_llama_backend_free backend_free;
@@ -181,6 +187,8 @@ typedef struct {
     pfn_llama_tokenize tokenize;
     pfn_llama_token_to_piece token_to_piece;
     pfn_llama_batch_get_one batch_get_one;
+    pfn_llama_batch_init batch_init;
+    pfn_llama_batch_free batch_free;
     pfn_llama_decode decode;
     pfn_llama_get_logits_ith get_logits_ith;
     pfn_llama_state_get_size state_get_size;
@@ -188,6 +196,7 @@ typedef struct {
     pfn_llama_state_set_data state_set_data;
     pfn_llama_get_memory get_memory;
     pfn_llama_memory_clear memory_clear;
+    pfn_llama_memory_seq_rm memory_seq_rm;
 } LlamaBridge;
 
 static LlamaBridge g_llama = {0};
@@ -197,6 +206,10 @@ int anubis_llama_is_active(void) {
 }
 
 void anubis_llama_unload(void) {
+    if (g_llama.spec_batch_ready && g_llama.batch_free) {
+        g_llama.batch_free(g_llama.spec_batch);
+        g_llama.spec_batch_ready = 0;
+    }
     if (g_llama.ctx && g_llama.ctx_free) {
         g_llama.ctx_free(g_llama.ctx);
         g_llama.ctx = NULL;
@@ -258,6 +271,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.tokenize             = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
     g_llama.token_to_piece       = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
     g_llama.batch_get_one        = (pfn_llama_batch_get_one)GetProcAddress(h, "llama_batch_get_one");
+    g_llama.batch_init           = (pfn_llama_batch_init)GetProcAddress(h, "llama_batch_init");
+    g_llama.batch_free           = (pfn_llama_batch_free)GetProcAddress(h, "llama_batch_free");
     g_llama.decode               = (pfn_llama_decode)GetProcAddress(h, "llama_decode");
     g_llama.get_logits_ith       = (pfn_llama_get_logits_ith)GetProcAddress(h, "llama_get_logits_ith");
     g_llama.state_get_size       = (pfn_llama_state_get_size)GetProcAddress(h, "llama_state_get_size");
@@ -265,6 +280,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.state_set_data       = (pfn_llama_state_set_data)GetProcAddress(h, "llama_state_set_data");
     g_llama.get_memory           = (pfn_llama_get_memory)GetProcAddress(h, "llama_get_memory");
     g_llama.memory_clear         = (pfn_llama_memory_clear)GetProcAddress(h, "llama_memory_clear");
+    g_llama.memory_seq_rm        = (pfn_llama_memory_seq_rm)GetProcAddress(h, "llama_memory_seq_rm");
 
     if (!g_llama.backend_init || !g_llama.model_default_params || !g_llama.ctx_default_params ||
         !g_llama.model_load || !g_llama.init_from_model || !g_llama.get_vocab ||
@@ -342,7 +358,12 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.vocab = g_llama.get_vocab(g_llama.model);
     g_llama.n_vocab = g_llama.vocab_n_tokens ? g_llama.vocab_n_tokens(g_llama.vocab) : 32000;
     g_llama.eos_token = g_llama.vocab_eos ? g_llama.vocab_eos(g_llama.vocab) : 2;
+    g_llama.n_past = 0;
     g_llama.prng = 0x51A7BEEFu;
+    if (g_llama.batch_init) {
+        g_llama.spec_batch = g_llama.batch_init(4, 0, 1);
+        g_llama.spec_batch_ready = 1;
+    }
     g_llama.active = 1;
     return ANUBIS_OK;
 #endif
@@ -379,6 +400,7 @@ int anubis_llama_kv_clear(void) {
         llama_memory_t mem = g_llama.get_memory(g_llama.ctx);
         if (mem) g_llama.memory_clear(mem, true);
     }
+    g_llama.n_past = 0;
     return ANUBIS_OK;
 }
 
@@ -388,6 +410,7 @@ int anubis_llama_prefill(const int32_t* tokens, uint32_t count) {
     if (g_llama.decode(g_llama.ctx, batch) != 0) {
         return ANUBIS_ERR_OOM_VRAM;
     }
+    g_llama.n_past += (llama_pos)count;
     return ANUBIS_OK;
 }
 
@@ -400,20 +423,7 @@ static uint32_t llama_rand(uint32_t* s) {
     return x;
 }
 
-/* Sampling ultra-rapide Top-K(40) + Température (évite exp() sur 152k logits) */
-int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token) {
-    if (!g_llama.active || !out_token) return ANUBIS_ERR_NO_BACKEND;
-
-    llama_token tok = input_token;
-    llama_batch batch = g_llama.batch_get_one(&tok, 1);
-    if (g_llama.decode(g_llama.ctx, batch) != 0) {
-        return ANUBIS_ERR_OOM_VRAM;
-    }
-
-    float* logits = g_llama.get_logits_ith(g_llama.ctx, -1);
-    if (!logits) return ANUBIS_ERR_IO;
-
-    int32_t n = g_llama.n_vocab;
+static int32_t sample_logits_fast(const float* logits, int32_t n, float temperature) {
     if (temperature <= 0.05f) {
         int32_t best = 0;
         float best_val = logits[0];
@@ -423,11 +433,9 @@ int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* ou
                 best = i;
             }
         }
-        *out_token = best;
-        return ANUBIS_OK;
+        return best;
     }
 
-    /* Extraction rapide du Top-32 en une seule passe O(n) sans exp() */
     enum { K = 32 };
     int32_t top_idx[K];
     float   top_val[K];
@@ -476,7 +484,76 @@ int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* ou
             break;
         }
     }
-    *out_token = chosen;
+    return chosen;
+}
+
+/* Sampling ultra-rapide Top-K(32) + Température (1 token) */
+int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token) {
+    if (!g_llama.active || !out_token) return ANUBIS_ERR_NO_BACKEND;
+
+    llama_token tok = input_token;
+    llama_batch batch = g_llama.batch_get_one(&tok, 1);
+    if (g_llama.decode(g_llama.ctx, batch) != 0) {
+        return ANUBIS_ERR_OOM_VRAM;
+    }
+    g_llama.n_past += 1;
+
+    float* logits = g_llama.get_logits_ith(g_llama.ctx, -1);
+    if (!logits) return ANUBIS_ERR_IO;
+    *out_token = sample_logits_fast(logits, g_llama.n_vocab, temperature);
+    return ANUBIS_OK;
+}
+
+/* Décodage spéculatif exact ngram-mod (batch 1..3 tokens + rollback KV si rejet) */
+int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count, float temperature,
+                                    int32_t* out_tokens, uint32_t* out_accepted) {
+    if (!g_llama.active || !input_tokens || count == 0 || !out_tokens || !out_accepted) {
+        return ANUBIS_ERR_NO_BACKEND;
+    }
+    if (count == 1 || !g_llama.spec_batch_ready || !g_llama.memory_seq_rm || !g_llama.get_memory) {
+        int rc = anubis_llama_decode_step(input_tokens[0], temperature, &out_tokens[0]);
+        *out_accepted = (rc == ANUBIS_OK) ? 1 : 0;
+        return rc;
+    }
+    if (count > 3) count = 3;
+
+    llama_batch* b = &g_llama.spec_batch;
+    b->n_tokens = (int32_t)count;
+    for (uint32_t i = 0; i < count; ++i) {
+        b->token[i] = input_tokens[i];
+        b->pos[i] = g_llama.n_past + (llama_pos)i;
+        b->n_seq_id[i] = 1;
+        b->seq_id[i][0] = 0;
+        b->logits[i] = 1;
+    }
+
+    if (g_llama.decode(g_llama.ctx, *b) != 0) {
+        return ANUBIS_ERR_OOM_VRAM;
+    }
+
+    uint32_t accepted = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        float* logits = g_llama.get_logits_ith(g_llama.ctx, (int32_t)i);
+        if (!logits) break;
+        int32_t tok = sample_logits_fast(logits, g_llama.n_vocab, temperature);
+        out_tokens[accepted++] = tok;
+        if (anubis_llama_is_eos(tok)) {
+            break;
+        }
+        /* Vérifie si le token suivant du draft correspond exactement */
+        if (i + 1 < count && tok != input_tokens[i + 1]) {
+            break;
+        }
+    }
+
+    if (accepted < count) {
+        llama_memory_t mem = g_llama.get_memory(g_llama.ctx);
+        if (mem) {
+            g_llama.memory_seq_rm(mem, 0, g_llama.n_past + (llama_pos)accepted, -1);
+        }
+    }
+    g_llama.n_past += (llama_pos)accepted;
+    *out_accepted = accepted;
     return ANUBIS_OK;
 }
 

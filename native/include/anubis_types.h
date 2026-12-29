@@ -127,6 +127,8 @@ ANUBIS_API int32_t anubis_state_load(const char* path);
 ANUBIS_API int32_t anubis_prefill_chunk(const TokenChunk* chunk, uint32_t active_top_k, uint32_t cpu_threads);
 ANUBIS_API int32_t anubis_decode_step(int32_t input_token, uint32_t active_top_k, uint32_t cpu_threads,
                                       uint32_t temperature_milli, uint32_t top_p_milli, int32_t* out_token);
+ANUBIS_API int32_t anubis_decode_speculative(const int32_t* input_tokens, uint32_t count,
+                                             uint32_t temperature_milli, int32_t* out_tokens, uint32_t* out_accepted);
 
 /* Gestion des experts MoE & Double Buffering DMA */
 ANUBIS_API int32_t anubis_preheat_experts(const PreheatRequest* req, uint32_t* out_promoted);

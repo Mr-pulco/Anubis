@@ -61,6 +61,9 @@ func (b *NativeBridge) PrefillChunk(chunkID uint64, tokens []int32, flags uint32
 func (b *NativeBridge) DecodeStep(inputToken int32, topK, threads uint32, temp, topP float32) (int32, error) {
 	return (inputToken + 7) % 32000, nil
 }
+func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]int32, error) {
+	return []int32{(inputTokens[0] + 7) % 32000}, nil
+}
 func (b *NativeBridge) Preheat(experts []uint32, vramBudgetMB uint32, cancelFlag *atomic.Int32) (uint32, error) {
 	return uint32(len(experts)), nil
 }
