@@ -38,6 +38,13 @@ func TestAgentToolsAndExtraction(t *testing.T) {
 		t.Fatalf("ExtractToolCalls Qwen4 échoué: %+v", qCalls)
 	}
 
+	// Format JSON nu (quand <tool_call> est filtré par special=false)
+	bare := `{"name":"list_dir","arguments":{"path":"C:\\Users\\Horus\\Desktop"}}`
+	bCalls := ExtractToolCalls(bare)
+	if len(bCalls) != 1 || bCalls[0].Name != "list_dir" {
+		t.Fatalf("ExtractToolCalls bare JSON échoué: %+v", bCalls)
+	}
+
 	// Sécurité écriture hors workspace
 	escRes := r.Execute(context.Background(), ToolCall{
 		Name:      "write_file",

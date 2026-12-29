@@ -94,10 +94,12 @@ var (
 	toolCallRe  = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
 	qwenFuncRe  = regexp.MustCompile(`(?s)<function=([A-Za-z0-9_]+)>\s*(.*?)\s*</function>`)
 	qwenParamRe = regexp.MustCompile(`(?s)<parameter=([A-Za-z0-9_]+)>\s*(.*?)\s*</parameter>`)
+	bareJSONRe  = regexp.MustCompile(`(?s)\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"arguments"\s*:\s*\{.*?\}\s*\}`)
 )
 
-// ExtractToolCalls extrait les appels JSON (<tool_call>{...}</tool_call>)
-// ET le format natif Qwen4 (<function=name><parameter=k>v</parameter></function>).
+// ExtractToolCalls extrait les appels JSON (<tool_call>{...}</tool_call>),
+// le format natif Qwen4 (<function=name><parameter=k>v</parameter></function>),
+// et le JSON nu {"name":"...","arguments":{...}} (quand special=false filtre <tool_call>).
 func ExtractToolCalls(text string) []ToolCall {
 	var calls []ToolCall
 	for _, m := range toolCallRe.FindAllStringSubmatch(text, -1) {
@@ -118,6 +120,15 @@ func ExtractToolCalls(text string) []ToolCall {
 			Name:      strings.TrimSpace(fm[1]),
 			Arguments: args,
 		})
+	}
+	if len(calls) > 0 {
+		return calls
+	}
+	for _, raw := range bareJSONRe.FindAllString(text, -1) {
+		var tc ToolCall
+		if err := json.Unmarshal([]byte(raw), &tc); err == nil && tc.Name != "" {
+			calls = append(calls, tc)
+		}
 	}
 	return calls
 }
