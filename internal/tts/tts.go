@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -40,16 +41,17 @@ type Voice struct {
 	Lang   string `json:"lang"`
 }
 
-// AvailableVoices liste les voix neurales françaises disponibles pour tous les navigateurs.
+// AvailableVoices liste les voix neurales disponibles pour tous les navigateurs.
 func AvailableVoices() []Voice {
 	return []Voice{
-		{ID: "fr-FR-HenriNeural", Label: "Henri (Homme · Naturel FR)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-FR-RemyMultilingualNeural", Label: "Rémy (Homme · Polyglotte FR)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-CA-AntoineNeural", Label: "Antoine (Homme · Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CA-JeanNeural", Label: "Jean (Homme · Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CH-FabriceNeural", Label: "Fabrice (Homme · Suisse)", Gender: "male", Lang: "fr-CH"},
-		{ID: "fr-FR-DeniseNeural", Label: "Denise (Femme · Naturelle FR)", Gender: "female", Lang: "fr-FR"},
-		{ID: "fr-FR-VivienneMultilingualNeural", Label: "Vivienne (Femme · Polyglotte FR)", Gender: "female", Lang: "fr-FR"},
+		{ID: "fr_FR-tom-medium", Label: "Tom (Homme · Local Ultra-rapide)", Gender: "male", Lang: "fr-FR"},
+		{ID: "fr-FR-HenriNeural", Label: "Henri (Homme · Cloud Edge)", Gender: "male", Lang: "fr-FR"},
+		{ID: "fr-FR-RemyMultilingualNeural", Label: "Rémy (Homme · Cloud Polyglotte)", Gender: "male", Lang: "fr-FR"},
+		{ID: "fr-CA-AntoineNeural", Label: "Antoine (Homme · Cloud Québec)", Gender: "male", Lang: "fr-CA"},
+		{ID: "fr-CA-JeanNeural", Label: "Jean (Homme · Cloud Québec)", Gender: "male", Lang: "fr-CA"},
+		{ID: "fr-CH-FabriceNeural", Label: "Fabrice (Homme · Cloud Suisse)", Gender: "male", Lang: "fr-CH"},
+		{ID: "fr-FR-DeniseNeural", Label: "Denise (Femme · Cloud Edge)", Gender: "female", Lang: "fr-FR"},
+		{ID: "fr-FR-VivienneMultilingualNeural", Label: "Vivienne (Femme · Cloud Polyglotte)", Gender: "female", Lang: "fr-FR"},
 	}
 }
 
@@ -59,7 +61,7 @@ func isAllowedVoice(id string) string {
 			return v.ID
 		}
 	}
-	return "fr-FR-HenriNeural"
+	return "fr_FR-tom-medium"
 }
 
 func generateUUID() string {
@@ -86,10 +88,43 @@ func generateMUID() string {
 }
 
 const ttsWorkerScript = `
-import asyncio, base64, json, sys
+import asyncio, base64, io, json, os, sys, wave
 import edge_tts
 
-async def synth(text, voice, rate, pitch):
+piper_voice = None
+piper_path = os.environ.get("ANUBIS_PIPER_MODEL", os.path.join(".anubis_data", "voices", "fr_FR-tom-medium.onnx"))
+if os.path.exists(piper_path):
+    try:
+        from piper.voice import PiperVoice
+        piper_voice = PiperVoice.load(piper_path)
+        _b = io.BytesIO()
+        with wave.open(_b, "wb") as _wf:
+            piper_voice.synthesize_wav("Bonjour.", _wf)
+    except Exception:
+        piper_voice = None
+
+def parse_rate_scale(rate_str):
+    try:
+        val = int(str(rate_str).replace("%", "").replace("+", "").strip())
+        # rate +20% -> plus rapide -> length_scale plus petit
+        return max(0.55, min(1.6, 1.0 - (val / 100.0) * 0.7))
+    except Exception:
+        return 1.0
+
+def synth_piper(text, rate_str):
+    buf = io.BytesIO()
+    try:
+        from piper.config import SynthesisConfig
+        cfg = SynthesisConfig(length_scale=parse_rate_scale(rate_str))
+        with wave.open(buf, "wb") as wf:
+            piper_voice.synthesize_wav(text, wf, syn_config=cfg)
+    except Exception:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            piper_voice.synthesize_wav(text, wf)
+    return buf.getvalue()
+
+async def synth_edge(text, voice, rate, pitch):
     comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
     chunks = []
     async for msg in comm.stream():
@@ -98,7 +133,7 @@ async def synth(text, voice, rate, pitch):
     return b"".join(chunks)
 
 async def main():
-    sys.stdout.write(json.dumps({"ready": True}) + "\n")
+    sys.stdout.write(json.dumps({"ready": True, "piper": piper_voice is not None}) + "\n")
     sys.stdout.flush()
     loop = asyncio.get_running_loop()
     while True:
@@ -110,8 +145,15 @@ async def main():
             continue
         try:
             req = json.loads(line)
-            mp3 = await synth(req["text"], req["voice"], req["rate"], req["pitch"])
-            sys.stdout.write(json.dumps({"mp3": base64.b64encode(mp3).decode("ascii")}) + "\n")
+            v = req["voice"]
+            if v == "fr_FR-tom-medium" and piper_voice is not None:
+                wav = await loop.run_in_executor(None, synth_piper, req["text"], req["rate"])
+                sys.stdout.write(json.dumps({"data": base64.b64encode(wav).decode("ascii"), "mime": "audio/wav"}) + "\n")
+            else:
+                if v == "fr_FR-tom-medium":
+                    v = "fr-FR-HenriNeural"
+                mp3 = await synth_edge(req["text"], v, req["rate"], req["pitch"])
+                sys.stdout.write(json.dumps({"data": base64.b64encode(mp3).decode("ascii"), "mime": "audio/mpeg"}) + "\n")
         except Exception as e:
             sys.stdout.write(json.dumps({"error": str(e)}) + "\n")
         sys.stdout.flush()
@@ -146,6 +188,9 @@ func (w *persistentTTS) ensureStarted(ctx context.Context) error {
 		args = append([]string{"-3"}, args...)
 	}
 	cmd := exec.Command(py, args...)
+	if modelPath := findPiperModelPath(); modelPath != "" {
+		cmd.Env = append(os.Environ(), "ANUBIS_PIPER_MODEL="+modelPath)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -194,11 +239,11 @@ func (w *persistentTTS) ensureStarted(ctx context.Context) error {
 	return nil
 }
 
-func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, error) {
+func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.ensureStarted(ctx); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	reqLine, _ := json.Marshal(map[string]string{
 		"text":  text,
@@ -208,10 +253,11 @@ func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch st
 	})
 	if _, err := w.stdin.Write(append(reqLine, '\n')); err != nil {
 		w.ready = false
-		return nil, err
+		return nil, "", err
 	}
 	type respT struct {
-		MP3   string `json:"mp3"`
+		Data  string `json:"data"`
+		Mime  string `json:"mime"`
 		Error string `json:"error"`
 	}
 	resCh := make(chan respT, 1)
@@ -232,15 +278,33 @@ func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch st
 	select {
 	case err := <-errCh:
 		w.ready = false
-		return nil, err
+		return nil, "", err
 	case r := <-resCh:
 		if r.Error != "" {
-			return nil, errors.New(r.Error)
+			return nil, "", errors.New(r.Error)
 		}
-		return base64.StdEncoding.DecodeString(r.MP3)
+		b, err := base64.StdEncoding.DecodeString(r.Data)
+		if r.Mime == "" {
+			r.Mime = "audio/mpeg"
+		}
+		return b, r.Mime, err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, "", ctx.Err()
 	}
+}
+
+func findPiperModelPath() string {
+	rel := filepath.Join(".anubis_data", "voices", "fr_FR-tom-medium.onnx")
+	if _, err := os.Stat(rel); err == nil {
+		return rel
+	}
+	if exe, err := os.Executable(); err == nil {
+		cand := filepath.Join(filepath.Dir(exe), rel)
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return ""
 }
 
 // Warmup pré-démarre le worker Python TTS en arrière-plan pour supprimer la latence du 1er appel.
@@ -250,11 +314,17 @@ func Warmup(ctx context.Context) {
 	_ = defaultTTSWorker.ensureStarted(ctx)
 }
 
-// Synthesize génère un flux MP3 via le worker persistant edge-tts (faible latence), avec fallback CLI/WS.
+// Synthesize génère un flux audio (MP3) avec les paramètres fournis.
 func Synthesize(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, error) {
+	data, _, err := SynthesizeWithMIME(ctx, text, voiceID, rate, pitch)
+	return data, err
+}
+
+// SynthesizeWithMIME génère un flux audio (WAV local Piper ou MP3 Edge) et retourne son type MIME.
+func SynthesizeWithMIME(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil, errors.New("texte vide")
+		return nil, "", errors.New("texte vide")
 	}
 	if len([]rune(text)) > 2000 {
 		runes := []rune(text)
@@ -268,20 +338,24 @@ func Synthesize(ctx context.Context, text, voiceID, rate, pitch string) ([]byte,
 		pitch = "+0Hz"
 	}
 
-	if mp3, err := defaultTTSWorker.synth(ctx, text, voiceID, rate, pitch); err == nil && len(mp3) > 0 {
-		return mp3, nil
+	if audio, mime, err := defaultTTSWorker.synth(ctx, text, voiceID, rate, pitch); err == nil && len(audio) > 0 {
+		return audio, mime, nil
 	}
 
-	if mp3, err := synthesizeViaEdgeTTSCLI(ctx, text, voiceID, rate, pitch); err == nil && len(mp3) > 0 {
-		return mp3, nil
+	edgeID := voiceID
+	if edgeID == "fr_FR-tom-medium" {
+		edgeID = "fr-FR-HenriNeural"
+	}
+	if mp3, err := synthesizeViaEdgeTTSCLI(ctx, text, edgeID, rate, pitch); err == nil && len(mp3) > 0 {
+		return mp3, "audio/mpeg", nil
 	}
 
-	mp3, skew, err := synthesizeOnce(ctx, text, voiceID, rate, pitch, clockSkew)
+	mp3, skew, err := synthesizeOnce(ctx, text, edgeID, rate, pitch, clockSkew)
 	if err != nil && skew != nil {
 		clockSkew = *skew
-		mp3, _, err = synthesizeOnce(ctx, text, voiceID, rate, pitch, clockSkew)
+		mp3, _, err = synthesizeOnce(ctx, text, edgeID, rate, pitch, clockSkew)
 	}
-	return mp3, err
+	return mp3, "audio/mpeg", err
 }
 
 func synthesizeViaEdgeTTSCLI(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, error) {

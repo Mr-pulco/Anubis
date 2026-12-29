@@ -732,15 +732,15 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	mp3, err := tts.Synthesize(r.Context(), req.Text, req.Voice, req.Rate, req.Pitch)
+	audio, mime, err := tts.SynthesizeWithMIME(r.Context(), req.Text, req.Voice, req.Rate, req.Pitch)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(mp3)
+	_, _ = w.Write(audio)
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {

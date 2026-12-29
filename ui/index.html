@@ -1556,7 +1556,7 @@
     let voiceEnabled = localStorage.getItem("anubis_voice") === "1";
     let bubbleTimer = null;
     let neuralVoices = [];
-    let selectedNeuralVoice = localStorage.getItem("anubis_neural_voice") || "fr-FR-HenriNeural";
+    let selectedNeuralVoice = localStorage.getItem("anubis_neural_voice") || "fr_FR-tom-medium";
     let voiceRateNum = parseInt(localStorage.getItem("anubis_voice_rate") || "0", 10) || 0;
     let voicePitchNum = parseInt(localStorage.getItem("anubis_voice_pitch") || "0", 10) || 0;
     let audioQueue = [];
@@ -1616,6 +1616,9 @@
         .replace(/```[\s\S]*?```/g, " ")
         .replace(/<think>[\s\S]*?<\/think>/gi, " ")
         .replace(/>\s*\*\*\[Agent[^\n]*/g, " ")
+        .replace(/https?:\/\/\S+/g, " ")
+        .replace(/\(c\)|©|®|™|•|—|–/gi, " ")
+        .replace(/\b[a-zA-Z0-9]\)/g, " ")
         .replace(/[`*_#>|]/g, " ")
         .replace(/\s+/g, " ")
         .trim();

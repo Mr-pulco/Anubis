@@ -11,7 +11,7 @@ func TestAvailableVoices(t *testing.T) {
 	if len(voices) == 0 {
 		t.Fatal("aucune voix disponible")
 	}
-	if voices[0].ID != "fr-FR-HenriNeural" || voices[0].Gender != "male" {
+	if voices[0].ID != "fr_FR-tom-medium" || voices[0].Gender != "male" {
 		t.Fatalf("première voix inattendue: %+v", voices[0])
 	}
 }
