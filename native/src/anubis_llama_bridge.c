@@ -1,12 +1,13 @@
 /*
- * Anubis llama.cpp Dynamic Bridge (llama.dll)
- * Charge dynamiquement llama.dll (et ses backends ggml-cuda.dll / ggml-cpu.dll) au runtime
- * pour exécuter de vrais fichiers .gguf (ex. Qwen4-35B-A3B.gguf) derrière l'ABI plate Anubis.
+ * Anubis llama.cpp Dynamic Bridge (llama.dll — ABI exacte b13800)
+ * Charge dynamiquement llama.dll (et ggml-cuda.dll / ggml-cpu-*.dll) au runtime
+ * pour exécuter de vrais fichiers .gguf (ex. Qwen4-35B-A3B-Q5PLE) derrière l'ABI plate Anubis.
  */
 
 #include "../include/anubis_types.h"
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -20,6 +21,7 @@
 typedef struct llama_model   llama_model;
 typedef struct llama_context llama_context;
 typedef struct llama_vocab   llama_vocab;
+typedef struct llama_memory_i* llama_memory_t;
 typedef int32_t              llama_token;
 typedef int32_t              llama_pos;
 typedef int32_t              llama_seq_id;
@@ -34,52 +36,85 @@ typedef struct {
     int8_t*      logits;
 } llama_batch;
 
-/* Structures opaques paddées généreusement pour compatibilité ABI llama.cpp b4xxx+ */
+/* Layout binaire EXACT de struct llama_model_params (llama.cpp b13800, include/llama.h:332-370) */
 typedef struct {
-    void*    devices;
-    void*    tensor_buft_overrides;
-    int32_t  n_gpu_layers;
-    int32_t  split_mode;
-    int32_t  main_gpu;
+    void*        devices;
+    const void*  tensor_buft_overrides;
+
+    int32_t      n_gpu_layers;
+    int32_t      split_mode;
+    int32_t      load_mode;
+    int32_t      lazy_mode;
+    int32_t      main_gpu;
+
     const float* tensor_split;
-    void*    progress_callback;
-    void*    progress_callback_user_data;
-    void*    kv_overrides;
-    uint8_t  vocab_only;
-    uint8_t  use_mmap;
-    uint8_t  use_mlock;
-    uint8_t  check_tensors;
-    uint8_t  _pad[128];
+
+    void*        progress_callback;
+    void*        progress_callback_user_data;
+
+    const void*  kv_overrides;
+
+    bool         vocab_only;
+    bool         check_tensors;
+    bool         use_extra_bufts;
+    bool         no_host;
+    bool         no_alloc;
+    bool         load_mtp;
 } llama_model_params;
 
+/* Layout binaire EXACT de struct llama_context_params (llama.cpp b13800, include/llama.h:379-453) */
 typedef struct {
-    uint32_t n_ctx;
-    uint32_t n_batch;
-    uint32_t n_ubatch;
-    uint32_t n_seq_max;
-    int32_t  n_threads;
-    int32_t  n_threads_batch;
-    int32_t  rope_scaling_type;
-    int32_t  pooling_type;
-    int32_t  attention_type;
-    float    rope_freq_base;
-    float    rope_freq_scale;
-    float    yarn_ext_factor;
-    float    yarn_attn_factor;
-    float    yarn_beta_fast;
-    float    yarn_beta_slow;
-    uint32_t yarn_orig_ctx;
-    float    defrag_thold;
-    void*    cb_eval;
-    void*    cb_eval_user_data;
-    int32_t  type_k;
-    int32_t  type_v;
-    uint8_t  logits_all;
-    uint8_t  embeddings;
-    uint8_t  offload_kqv;
-    uint8_t  flash_attn;
-    uint8_t  no_perf;
-    uint8_t  _pad[128];
+    uint32_t     n_ctx;
+    uint32_t     n_batch;
+    uint32_t     n_ubatch;
+    uint32_t     n_seq_max;
+    uint32_t     n_rs_seq;
+    uint32_t     n_outputs_max;
+    uint32_t     n_outputs_max_per_seq;
+    int32_t      n_threads;
+    int32_t      n_threads_batch;
+
+    int32_t      ctx_type;
+    int32_t      rope_scaling_type;
+    int32_t      pooling_type;
+    int32_t      attention_type;
+    int32_t      flash_attn_type;
+
+    float        rope_freq_base;
+    float        rope_freq_scale;
+    float        yarn_ext_factor;
+    float        yarn_attn_factor;
+    float        yarn_beta_fast;
+    float        yarn_beta_slow;
+    uint32_t     yarn_orig_ctx;
+
+    void*        cb_eval;
+    void*        cb_eval_user_data;
+
+    int32_t      type_k;
+    int32_t      type_v;
+    int32_t      type_act;
+
+    size_t       moe_cache_size;
+    float        moe_cache_cpu_share;
+    size_t       moe_cache_host_size;
+
+    const char*  kv_offload_dir;
+
+    void*        abort_callback;
+    void*        abort_callback_data;
+
+    bool         embeddings;
+    bool         offload_kqv;
+    bool         no_perf;
+    bool         op_offload;
+    bool         swa_full;
+    bool         kv_unified;
+
+    void*        samplers;
+    size_t       n_samplers;
+
+    llama_context* ctx_other;
 } llama_context_params;
 
 typedef void                 (*pfn_llama_backend_init)(void);
@@ -94,16 +129,17 @@ typedef const llama_vocab*   (*pfn_llama_model_get_vocab)(const llama_model* mod
 typedef int32_t              (*pfn_llama_vocab_n_tokens)(const llama_vocab* vocab);
 typedef llama_token          (*pfn_llama_vocab_eos)(const llama_vocab* vocab);
 typedef int32_t              (*pfn_llama_tokenize)(const llama_vocab* vocab, const char* text, int32_t text_len,
-                                                   llama_token* tokens, int32_t n_tokens_max, uint8_t add_special, uint8_t parse_special);
+                                                   llama_token* tokens, int32_t n_tokens_max, bool add_special, bool parse_special);
 typedef int32_t              (*pfn_llama_token_to_piece)(const llama_vocab* vocab, llama_token token,
-                                                         char* buf, int32_t length, int32_t lstrip, uint8_t special);
+                                                         char* buf, int32_t length, int32_t lstrip, bool special);
 typedef llama_batch          (*pfn_llama_batch_get_one)(llama_token* tokens, int32_t n_tokens);
 typedef int32_t              (*pfn_llama_decode)(llama_context* ctx, llama_batch batch);
 typedef float*               (*pfn_llama_get_logits_ith)(llama_context* ctx, int32_t i);
 typedef size_t               (*pfn_llama_state_get_size)(llama_context* ctx);
 typedef size_t               (*pfn_llama_state_get_data)(llama_context* ctx, uint8_t* dst, size_t size);
 typedef size_t               (*pfn_llama_state_set_data)(llama_context* ctx, const uint8_t* src, size_t size);
-typedef void                 (*pfn_llama_kv_cache_clear)(llama_context* ctx);
+typedef llama_memory_t       (*pfn_llama_get_memory)(const llama_context* ctx);
+typedef void                 (*pfn_llama_memory_clear)(llama_memory_t mem, bool data);
 
 typedef struct {
 #ifdef _WIN32
@@ -136,7 +172,8 @@ typedef struct {
     pfn_llama_state_get_size state_get_size;
     pfn_llama_state_get_data state_get_data;
     pfn_llama_state_set_data state_set_data;
-    pfn_llama_kv_cache_clear kv_clear;
+    pfn_llama_get_memory get_memory;
+    pfn_llama_memory_clear memory_clear;
 } LlamaBridge;
 
 static LlamaBridge g_llama = {0};
@@ -179,27 +216,28 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     HMODULE h = LoadLibraryA(dll);
     if (!h) return ANUBIS_ERR_NO_BACKEND;
 
-    g_llama.lib                 = h;
-    g_llama.backend_init        = (pfn_llama_backend_init)GetProcAddress(h, "llama_backend_init");
-    g_llama.backend_free        = (pfn_llama_backend_free)GetProcAddress(h, "llama_backend_free");
-    g_llama.model_default_params= (pfn_llama_model_default_params)GetProcAddress(h, "llama_model_default_params");
-    g_llama.ctx_default_params  = (pfn_llama_context_default_params)GetProcAddress(h, "llama_context_default_params");
-    g_llama.model_load          = (pfn_llama_model_load_from_file)GetProcAddress(h, "llama_model_load_from_file");
-    g_llama.model_free          = (pfn_llama_model_free)GetProcAddress(h, "llama_model_free");
-    g_llama.init_from_model     = (pfn_llama_init_from_model)GetProcAddress(h, "llama_init_from_model");
-    g_llama.ctx_free            = (pfn_llama_free)GetProcAddress(h, "llama_free");
-    g_llama.get_vocab           = (pfn_llama_model_get_vocab)GetProcAddress(h, "llama_model_get_vocab");
-    g_llama.vocab_n_tokens      = (pfn_llama_vocab_n_tokens)GetProcAddress(h, "llama_vocab_n_tokens");
-    g_llama.vocab_eos           = (pfn_llama_vocab_eos)GetProcAddress(h, "llama_vocab_eos");
-    g_llama.tokenize            = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
-    g_llama.token_to_piece      = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
-    g_llama.batch_get_one       = (pfn_llama_batch_get_one)GetProcAddress(h, "llama_batch_get_one");
-    g_llama.decode              = (pfn_llama_decode)GetProcAddress(h, "llama_decode");
-    g_llama.get_logits_ith      = (pfn_llama_get_logits_ith)GetProcAddress(h, "llama_get_logits_ith");
-    g_llama.state_get_size      = (pfn_llama_state_get_size)GetProcAddress(h, "llama_state_get_size");
-    g_llama.state_get_data      = (pfn_llama_state_get_data)GetProcAddress(h, "llama_state_get_data");
-    g_llama.state_set_data      = (pfn_llama_state_set_data)GetProcAddress(h, "llama_state_set_data");
-    g_llama.kv_clear            = (pfn_llama_kv_cache_clear)GetProcAddress(h, "llama_kv_cache_clear");
+    g_llama.lib                  = h;
+    g_llama.backend_init         = (pfn_llama_backend_init)GetProcAddress(h, "llama_backend_init");
+    g_llama.backend_free         = (pfn_llama_backend_free)GetProcAddress(h, "llama_backend_free");
+    g_llama.model_default_params = (pfn_llama_model_default_params)GetProcAddress(h, "llama_model_default_params");
+    g_llama.ctx_default_params   = (pfn_llama_context_default_params)GetProcAddress(h, "llama_context_default_params");
+    g_llama.model_load           = (pfn_llama_model_load_from_file)GetProcAddress(h, "llama_model_load_from_file");
+    g_llama.model_free           = (pfn_llama_model_free)GetProcAddress(h, "llama_model_free");
+    g_llama.init_from_model      = (pfn_llama_init_from_model)GetProcAddress(h, "llama_init_from_model");
+    g_llama.ctx_free             = (pfn_llama_free)GetProcAddress(h, "llama_free");
+    g_llama.get_vocab            = (pfn_llama_model_get_vocab)GetProcAddress(h, "llama_model_get_vocab");
+    g_llama.vocab_n_tokens       = (pfn_llama_vocab_n_tokens)GetProcAddress(h, "llama_vocab_n_tokens");
+    g_llama.vocab_eos            = (pfn_llama_vocab_eos)GetProcAddress(h, "llama_vocab_eos");
+    g_llama.tokenize             = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
+    g_llama.token_to_piece       = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
+    g_llama.batch_get_one        = (pfn_llama_batch_get_one)GetProcAddress(h, "llama_batch_get_one");
+    g_llama.decode               = (pfn_llama_decode)GetProcAddress(h, "llama_decode");
+    g_llama.get_logits_ith       = (pfn_llama_get_logits_ith)GetProcAddress(h, "llama_get_logits_ith");
+    g_llama.state_get_size       = (pfn_llama_state_get_size)GetProcAddress(h, "llama_state_get_size");
+    g_llama.state_get_data       = (pfn_llama_state_get_data)GetProcAddress(h, "llama_state_get_data");
+    g_llama.state_set_data       = (pfn_llama_state_set_data)GetProcAddress(h, "llama_state_set_data");
+    g_llama.get_memory           = (pfn_llama_get_memory)GetProcAddress(h, "llama_get_memory");
+    g_llama.memory_clear         = (pfn_llama_memory_clear)GetProcAddress(h, "llama_memory_clear");
 
     if (!g_llama.backend_init || !g_llama.model_default_params || !g_llama.ctx_default_params ||
         !g_llama.model_load || !g_llama.init_from_model || !g_llama.get_vocab ||
@@ -213,7 +251,6 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
 
     llama_model_params mparams = g_llama.model_default_params();
     mparams.n_gpu_layers = n_gpu_layers;
-    mparams.use_mmap = 1;
 
     g_llama.model = g_llama.model_load(model_path, mparams);
     if (!g_llama.model) {
@@ -244,7 +281,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
 
 int anubis_llama_tokenize(const char* text, int32_t* out_tokens, uint32_t max_tokens, uint32_t* out_count) {
     if (!g_llama.active || !text || !out_tokens || !out_count) return ANUBIS_ERR_NO_BACKEND;
-    int32_t n = g_llama.tokenize(g_llama.vocab, text, (int32_t)strlen(text), out_tokens, (int32_t)max_tokens, 1, 1);
+    int32_t n = g_llama.tokenize(g_llama.vocab, text, (int32_t)strlen(text), out_tokens, (int32_t)max_tokens, true, true);
     if (n < 0) return ANUBIS_ERR_OOM_RAM;
     *out_count = (uint32_t)n;
     return ANUBIS_OK;
@@ -252,7 +289,7 @@ int anubis_llama_tokenize(const char* text, int32_t* out_tokens, uint32_t max_to
 
 int anubis_llama_token_to_piece(int32_t token, char* out_buf, uint32_t buf_size, int32_t* out_len) {
     if (!g_llama.active || !out_buf || buf_size == 0) return ANUBIS_ERR_NO_BACKEND;
-    int32_t n = g_llama.token_to_piece(g_llama.vocab, token, out_buf, (int32_t)buf_size - 1, 0, 0);
+    int32_t n = g_llama.token_to_piece(g_llama.vocab, token, out_buf, (int32_t)buf_size - 1, 0, false);
     if (n < 0) n = 0;
     out_buf[n] = '\0';
     if (out_len) *out_len = n;
@@ -266,7 +303,10 @@ int anubis_llama_is_eos(int32_t token) {
 
 int anubis_llama_kv_clear(void) {
     if (!g_llama.active) return ANUBIS_ERR_NO_BACKEND;
-    if (g_llama.kv_clear) g_llama.kv_clear(g_llama.ctx);
+    if (g_llama.get_memory && g_llama.memory_clear) {
+        llama_memory_t mem = g_llama.get_memory(g_llama.ctx);
+        if (mem) g_llama.memory_clear(mem, true);
+    }
     return ANUBIS_OK;
 }
 
@@ -288,7 +328,6 @@ static uint32_t llama_rand(uint32_t* s) {
     return x;
 }
 
-/* Sampling rapide argmax / température sur les logits réels retournés par llama_get_logits_ith */
 int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token) {
     if (!g_llama.active || !out_token) return ANUBIS_ERR_NO_BACKEND;
 
@@ -315,7 +354,6 @@ int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* ou
         return ANUBIS_OK;
     }
 
-    /* Softmax avec température sur le top-K implicite (stabilité numérique max-shift) */
     float max_l = logits[0];
     for (int32_t i = 1; i < n; ++i) {
         if (logits[i] > max_l) max_l = logits[i];
