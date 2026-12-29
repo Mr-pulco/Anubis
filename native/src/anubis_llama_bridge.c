@@ -264,8 +264,12 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     llama_context_params cparams = g_llama.ctx_default_params();
     cparams.n_ctx = n_ctx > 0 ? n_ctx : 4096;
     cparams.n_batch = 512;
+    cparams.n_ubatch = 512;
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 8;
     cparams.n_threads_batch = cparams.n_threads;
+    cparams.flash_attn_type = 1; /* LLAMA_FLASH_ATTN_TYPE_ENABLED */
+    cparams.offload_kqv = true;
+    cparams.op_offload = true;
 
     g_llama.ctx = g_llama.init_from_model(g_llama.model, cparams);
     if (!g_llama.ctx) {

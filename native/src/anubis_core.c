@@ -238,10 +238,16 @@ ANUBIS_API int32_t anubis_shutdown(void) {
 
 ANUBIS_API int32_t anubis_load_model(const char* model_path, const char* llama_dll_path,
                                      int32_t n_gpu_layers, uint32_t n_ctx, uint32_t n_threads) {
+    /* Libère le contexte CUDA secondaire d'Anubis avant de charger llama.dll/ggml-cuda.dll
+       pour éviter tout conflit de CUcontext (CUDA error: invalid resource handle). */
+    if (g_state.db_pool.cuda_enabled) {
+        anubis_cudrv_destroy_pool(&g_state.db_pool);
+        g_state.stats.cuda_active = 0;
+    }
     int rc = anubis_llama_load(model_path, llama_dll_path, n_gpu_layers, n_ctx, n_threads);
     g_state.stats.llama_active = anubis_llama_is_active();
-    if (g_state.db_pool.cuda_enabled) {
-        anubis_cudrv_mem_info(&g_state.stats.cuda_vram_free_bytes, &g_state.stats.cuda_vram_total_bytes);
+    if (g_state.stats.llama_active) {
+        g_state.stats.cuda_active = 1; /* géré par ggml-cuda.dll */
     }
     return rc;
 }

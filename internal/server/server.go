@@ -121,12 +121,13 @@ func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
 }
 
 type chatCompletionReq struct {
-	Model       string            `json:"model"`
-	Messages    []balance.Message `json:"messages"`
-	Stream      bool              `json:"stream"`
-	MaxTokens   int               `json:"max_tokens"`
-	Temperature *float32          `json:"temperature"`
-	PresetID    string            `json:"preset_id,omitempty"`
+	Model          string            `json:"model"`
+	Messages       []balance.Message `json:"messages"`
+	Stream         bool              `json:"stream"`
+	MaxTokens      int               `json:"max_tokens"`
+	Temperature    *float32          `json:"temperature"`
+	PresetID       string            `json:"preset_id,omitempty"`
+	EnableThinking bool              `json:"enable_thinking,omitempty"`
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +171,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lastUserText := msgs[len(msgs)-1].Content
-	formattedPrompt := formatChatML(msgs)
+	formattedPrompt := formatChatML(msgs, req.EnableThinking)
 	s.telemetry.SetActive(true)
 	defer s.telemetry.SetActive(false)
 
@@ -265,7 +266,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func formatChatML(msgs []balance.Message) string {
+func formatChatML(msgs []balance.Message, enableThinking bool) string {
 	var b strings.Builder
 	for _, m := range msgs {
 		role := m.Role
@@ -278,7 +279,12 @@ func formatChatML(msgs []balance.Message) string {
 		b.WriteString(m.Content)
 		b.WriteString("<|im_end|>\n")
 	}
-	b.WriteString("<|im_start|>assistant\n")
+	if enableThinking {
+		b.WriteString("<|im_start|>assistant\n")
+	} else {
+		// Court-circuite le bloc <think>...</think> de Qwen3/Qwen4 pour une réponse directe rapide
+		b.WriteString("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+	}
 	return b.String()
 }
 
