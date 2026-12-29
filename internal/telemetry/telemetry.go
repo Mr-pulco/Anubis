@@ -21,6 +21,7 @@ type Collector struct {
 
 	gpuLimitC int
 	cpuLimitC int
+	onThermal func(s engine.TelemetrySnapshot)
 }
 
 func NewCollector() *Collector {
@@ -45,6 +46,13 @@ func (c *Collector) SetThermalLimits(gpuC, cpuC int) {
 	if cpuC > 0 {
 		c.cpuLimitC = cpuC
 	}
+}
+
+// SetThermalCallback enregistre le hook appelé à chaque relevé thermique (Section 13.1).
+func (c *Collector) SetThermalCallback(fn func(s engine.TelemetrySnapshot)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onThermal = fn
 }
 
 func (c *Collector) SetActive(active bool) {
@@ -90,6 +98,13 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 				s.VRAMTotalMB = vramTotal
 			}
 		})
+		c.mu.RLock()
+		cb := c.onThermal
+		snap := c.snapshot
+		c.mu.RUnlock()
+		if cb != nil {
+			cb(snap)
+		}
 	}
 	updateOnce()
 	ticker := time.NewTicker(2500 * time.Millisecond)

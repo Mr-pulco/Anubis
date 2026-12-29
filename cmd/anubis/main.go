@@ -189,6 +189,23 @@ func runServe(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Section 13.1 : Gouvernance thermique automatique + Section 12.5/12.6 boucles d'arrière-plan
+	tel.SetThermalCallback(func(s engine.TelemetrySnapshot) {
+		throttled := pas.EnforceThermalPolicy(s.GPUTempC, s.CPUTempC)
+		if throttled != s.ThermalThrottled {
+			tel.Update(func(ts *engine.TelemetrySnapshot) {
+				ts.ThermalThrottled = throttled
+			})
+		}
+		if !tel.IsActive() && flags.ExpIdleCalibration {
+			if topExp := pas.RunIdleShadowCalibration(); len(topExp) > 0 {
+				_, _, _ = pas.Preheat(topExp, activePreset.ExpertVRAMBudgetMB)
+			}
+		}
+		if !tel.IsActive() && flags.ExpDecayingKV {
+			_, _ = kvStore.DecayPrecision(pm.Active().ID)
+		}
+	})
 	tel.StartThermalLoop(ctx)
 
 	srv := server.New(comp, tok, kvStore, pas, pm, rec, tel, flags, modelName)

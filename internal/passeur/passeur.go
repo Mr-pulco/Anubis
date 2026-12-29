@@ -62,6 +62,11 @@ type Passeur struct {
 	// Extension 12.6 : Idle Shadow Calibration (fréquences observées)
 	shadowFreq map[uint32]uint64
 
+	// Section 13.1 : Gouvernance thermique automatique (hystérésis GPU/CPU)
+	thermalThrottled atomic.Bool
+	nominalThreads   atomic.Uint32
+	activeThreads    atomic.Uint32
+
 	// L'Embaumement incrémental : conserve les tokens déjà présents dans le KV/GDN actif
 	kvTokens []int32
 
@@ -106,6 +111,8 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 	go p.runCUDAWorker()
 	p.vramBudgetMB.Store(cfg.VRAMBudgetMB)
 	p.contextCap.Store(16384)
+	p.nominalThreads.Store(cfg.CPUThreads)
+	p.activeThreads.Store(cfg.CPUThreads)
 
 	if cfg.ModelPath != "" {
 		if info, err := InspectGGUF(cfg.ModelPath); err == nil {
@@ -310,11 +317,78 @@ func (p *Passeur) SetVRAMBudget(mb uint32) error {
 
 // SetThreads applique dynamiquement le nombre de threads CPU du profil thermique (silent/balanced/turbo).
 func (p *Passeur) SetThreads(nThreads, nThreadsBatch uint32) {
+	if nThreads > 0 {
+		p.nominalThreads.Store(nThreads)
+		if p.thermalThrottled.Load() && nThreads > 4 {
+			nThreads = 4
+		}
+		p.activeThreads.Store(nThreads)
+	}
 	if p.bridge != nil && p.UsingLlamaBackend() {
 		p.onCUDAThread(func() {
 			p.bridge.SetThreads(nThreads, nThreadsBatch)
 		})
 	}
+}
+
+// EnforceThermalPolicy implémente la gouvernance thermique automatique (Section 13.1) :
+// abaisse les threads CPU dès GPU >= 84°C ou CPU >= 92°C, et restaure avec hystérésis (GPU <= 79°C et CPU <= 86°C).
+func (p *Passeur) EnforceThermalPolicy(gpuTempC, cpuTempC float64) bool {
+	throttled := p.thermalThrottled.Load()
+	if !throttled && (gpuTempC >= 84.0 || cpuTempC >= 92.0) {
+		p.thermalThrottled.Store(true)
+		nom := p.nominalThreads.Load()
+		coolThreads := uint32(4)
+		if nom > 0 && nom < coolThreads {
+			coolThreads = nom
+		}
+		p.activeThreads.Store(coolThreads)
+		if p.bridge != nil && p.UsingLlamaBackend() {
+			p.onCUDAThread(func() {
+				p.bridge.SetThreads(coolThreads, 6)
+			})
+		}
+		log.Printf("[Thermal] Seuil critique (GPU=%.0f°C, CPU=%.0f°C) -> throttling auto (%d -> %d threads)",
+			gpuTempC, cpuTempC, nom, coolThreads)
+		return true
+	}
+
+	if throttled && (gpuTempC == 0 || gpuTempC <= 79.0) && (cpuTempC == 0 || cpuTempC <= 86.0) {
+		p.thermalThrottled.Store(false)
+		nom := p.nominalThreads.Load()
+		if nom == 0 {
+			nom = 7
+		}
+		p.activeThreads.Store(nom)
+		if p.bridge != nil && p.UsingLlamaBackend() {
+			p.onCUDAThread(func() {
+				p.bridge.SetThreads(nom, 8)
+			})
+		}
+		log.Printf("[Thermal] Températures normalisées (GPU=%.0f°C, CPU=%.0f°C) -> restauration %d threads",
+			gpuTempC, cpuTempC, nom)
+		return false
+	}
+	return throttled
+}
+
+// RunIdleShadowCalibration (Extension 12.6) ré-ordonne les experts les plus fréquents pendant les temps morts.
+func (p *Passeur) RunIdleShadowCalibration() []uint32 {
+	if !p.cfg.Flags.ExpIdleCalibration {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.shadowFreq) == 0 {
+		return nil
+	}
+	var topExperts []uint32
+	for exp, cnt := range p.shadowFreq {
+		if cnt >= 4 {
+			topExperts = append(topExperts, exp)
+		}
+	}
+	return topExperts
 }
 
 // HandleVRAMDegradation applique la dégradation gracieuse (Section 10) :

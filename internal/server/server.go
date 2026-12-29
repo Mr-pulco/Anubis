@@ -81,6 +81,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/experts/preheat", s.handlePreheat)
 	s.mux.HandleFunc("GET /v1/telemetry/stream", s.handleTelemetrySSE)
 	s.mux.HandleFunc("GET /v1/logs", s.handleLogs)
+	s.mux.HandleFunc("POST /v1/branches/fork", s.handleForkBranch)
+	s.mux.HandleFunc("POST /v1/presets/route", s.handleRoutePreset)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -121,13 +123,15 @@ func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
 }
 
 type chatCompletionReq struct {
-	Model          string            `json:"model"`
-	Messages       []balance.Message `json:"messages"`
-	Stream         bool              `json:"stream"`
-	MaxTokens      int               `json:"max_tokens"`
-	Temperature    *float32          `json:"temperature"`
-	PresetID       string            `json:"preset_id,omitempty"`
-	EnableThinking bool              `json:"enable_thinking,omitempty"`
+	Model          string               `json:"model"`
+	Messages       []balance.Message    `json:"messages"`
+	Tools          []presets.OpenAITool `json:"tools,omitempty"`
+	Stream         bool                 `json:"stream"`
+	MaxTokens      int                  `json:"max_tokens"`
+	Temperature    *float32             `json:"temperature"`
+	PresetID       string               `json:"preset_id,omitempty"`
+	EnableThinking bool                 `json:"enable_thinking,omitempty"`
+	AutoRoute      bool                 `json:"auto_route,omitempty"`
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -146,9 +150,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if p, err := s.presets.SetActive(req.PresetID); err == nil {
 			preset = p
 		}
+	} else if req.AutoRoute && s.flags.EnablePresets {
+		lastTxt := req.Messages[len(req.Messages)-1].Content
+		if matchedID, ok := s.presets.MatchRouterHint(lastTxt); ok && matchedID != preset.ID {
+			if p, err := s.presets.SetActive(matchedID); err == nil {
+				preset = p
+				s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
+				log.Printf("[RouterHint] Auto-bascule vers '%s'", p.ID)
+			}
+		}
 	}
 	if req.Temperature != nil {
 		preset.Sampling.Temperature = *req.Temperature
+	}
+	if len(req.Tools) > 0 {
+		req.Tools = presets.PruneTools(req.Tools, preset.ToolsAndGrammar)
 	}
 
 	// Injection du system prompt du profil si absent
@@ -536,6 +552,46 @@ func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) handleForkBranch(w http.ResponseWriter, r *http.Request) {
+	if !s.flags.ExpCoWBranching {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "CoW Branching désactivé (activer avec --exp-cow-branching)"})
+		return
+	}
+	var body struct {
+		PresetID       string `json:"preset_id"`
+		ParentBranchID uint64 `json:"parent_branch_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.PresetID == "" {
+		body.PresetID = s.presets.Active().ID
+	}
+	b, err := s.kvStore.ForkBranch(body.PresetID, body.ParentBranchID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"branch_id":  b.BranchID,
+		"parent_id":  b.ParentID,
+		"fork_count": s.kvStore.ForkCount(),
+	})
+}
+
+func (s *Server) handleRoutePreset(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	id, ok := s.presets.MatchRouterHint(body.Prompt)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"matched":   ok,
+		"preset_id": id,
+	})
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, _ *http.Request) {
