@@ -16,7 +16,22 @@ import (
 
 const sttWorkerScript = `
 import json, sys
+import av
+import numpy as np
 from faster_whisper import WhisperModel
+
+def decode_audio_16k(path):
+    resampler = av.AudioResampler(format="fltp", layout="mono", rate=16000)
+    chunks = []
+    with av.open(path) as container:
+        for frame in container.decode(audio=0):
+            for out_frame in resampler.resample(frame):
+                chunks.append(out_frame.to_ndarray()[0])
+        for out_frame in resampler.resample(None):
+            chunks.append(out_frame.to_ndarray()[0])
+    if not chunks:
+        return np.zeros((0,), dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32)
 
 model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=4)
 sys.stdout.write(json.dumps({"ready": True}) + "\n")
@@ -30,9 +45,13 @@ for line in sys.stdin:
         req = json.loads(line)
         path = req["path"]
         lang = req.get("lang", "fr")
-        segments, _ = model.transcribe(path, language=lang, beam_size=1, vad_filter=True)
-        text = " ".join(s.text.strip() for s in segments).strip()
-        sys.stdout.write(json.dumps({"text": text}) + "\n")
+        audio = decode_audio_16k(path)
+        if audio.size == 0:
+            sys.stdout.write(json.dumps({"text": ""}) + "\n")
+        else:
+            segments, _ = model.transcribe(audio, language=lang, beam_size=1, vad_filter=True)
+            text = " ".join(s.text.strip() for s in segments).strip()
+            sys.stdout.write(json.dumps({"text": text}) + "\n")
     except Exception as e:
         sys.stdout.write(json.dumps({"error": str(e)}) + "\n")
     sys.stdout.flush()
