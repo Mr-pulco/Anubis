@@ -235,11 +235,11 @@ func DefaultPresets() []engine.CalibrationPreset {
 			},
 			RouterHints: []string{"anubis", "dis-moi", "salut", "ça va"},
 			Thermal: engine.ThermalPolicy{
-				PowerProfile:       "balanced",
-				MaxCPUThreads:      7,
-				MaxGPUTempC:        85,
-				MaxCPUTempC:        92,
-				PrefetchThrottleMs: 5,
+				PowerProfile:       "silent",
+				MaxCPUThreads:      4,
+				MaxGPUTempC:        78,
+				MaxCPUTempC:        83,
+				PrefetchThrottleMs: 25,
 			},
 		},
 	}

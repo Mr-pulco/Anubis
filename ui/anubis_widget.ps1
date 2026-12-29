@@ -274,7 +274,7 @@ param($BaseUrl, $CleanText)
 Add-Type -AssemblyName System.Net.Http
 $http = New-Object System.Net.Http.HttpClient
 $http.Timeout = [TimeSpan]::FromSeconds(30)
-$payload = @{ text = $CleanText; voice = "st_M3"; rate = "+0%"; pitch = "+0Hz" } | ConvertTo-Json -Compress
+$payload = @{ text = $CleanText } | ConvertTo-Json -Compress
 $content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, "application/json")
 $resp = $http.PostAsync("$BaseUrl/v1/tts", $content).GetAwaiter().GetResult()
 if ($resp.IsSuccessStatusCode) {

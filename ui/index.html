@@ -1490,12 +1490,27 @@
       localStorage.setItem("anubis_speak_chat", speakChatReplies ? "1" : "0");
     }
 
+    async function syncTTSConfigServer() {
+      try {
+        await fetch("/v1/tts/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            voice: selectedNeuralVoice,
+            rate: fmtSigned(voiceRateNum, "%"),
+            pitch: fmtSigned(voicePitchNum, "Hz")
+          })
+        });
+      } catch (_) {}
+    }
+
     async function loadNeuralVoices() {
       try {
         const res = await fetch("/v1/tts/voices");
         const data = await res.json();
         neuralVoices = data.voices || [];
         populateVoiceSelect();
+        syncTTSConfigServer();
       } catch (_) {}
     }
     loadNeuralVoices();
@@ -1581,6 +1596,7 @@
       selectedNeuralVoice = sel.value;
       localStorage.setItem("anubis_neural_voice", selectedNeuralVoice);
       populateVoiceSelect();
+      syncTTSConfigServer();
     }
 
     function fmtSigned(n, unit) {
@@ -1606,6 +1622,7 @@
       localStorage.setItem("anubis_voice_rate", String(voiceRateNum));
       localStorage.setItem("anubis_voice_pitch", String(voicePitchNum));
       syncVoiceTuneUI();
+      syncTTSConfigServer();
     }
 
     async function processAudioQueue() {

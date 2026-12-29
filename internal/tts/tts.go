@@ -54,6 +54,44 @@ func AvailableVoices() []Voice {
 	}
 }
 
+type VoiceConfig struct {
+	Voice string `json:"voice"`
+	Rate  string `json:"rate"`
+	Pitch string `json:"pitch"`
+}
+
+var (
+	cfgMu     sync.RWMutex
+	activeCfg = VoiceConfig{
+		Voice: "st_M3",
+		Rate:  "+0%",
+		Pitch: "+0Hz",
+	}
+)
+
+// GetConfig retourne la configuration vocale partagée (chat + widget).
+func GetConfig() VoiceConfig {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	return activeCfg
+}
+
+// SetConfig met à jour la configuration vocale partagée.
+func SetConfig(voice, rate, pitch string) VoiceConfig {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	if voice != "" {
+		activeCfg.Voice = isAllowedVoice(voice)
+	}
+	if rate != "" {
+		activeCfg.Rate = rate
+	}
+	if pitch != "" {
+		activeCfg.Pitch = pitch
+	}
+	return activeCfg
+}
+
 func isAllowedVoice(id string) string {
 	for _, v := range AvailableVoices() {
 		if v.ID == id {
@@ -315,7 +353,7 @@ func Synthesize(ctx context.Context, text, voiceID, rate, pitch string) ([]byte,
 	return data, err
 }
 
-// SynthesizeWithMIME génère un flux audio (WAV local Piper ou MP3 Edge) et retourne son type MIME.
+// SynthesizeWithMIME génère un flux audio (WAV local) et retourne son type MIME.
 func SynthesizeWithMIME(ctx context.Context, text, voiceID, rate, pitch string) ([]byte, string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -325,12 +363,16 @@ func SynthesizeWithMIME(ctx context.Context, text, voiceID, rate, pitch string) 
 		runes := []rune(text)
 		text = string(runes[:2000])
 	}
+	cur := GetConfig()
+	if voiceID == "" {
+		voiceID = cur.Voice
+	}
 	voiceID = isAllowedVoice(voiceID)
 	if rate == "" {
-		rate = "+0%"
+		rate = cur.Rate
 	}
 	if pitch == "" {
-		pitch = "+0Hz"
+		pitch = cur.Pitch
 	}
 
 	if audio, mime, err := defaultTTSWorker.synth(ctx, text, voiceID, rate, pitch); err == nil && len(audio) > 0 {

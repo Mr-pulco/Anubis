@@ -98,6 +98,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/presets/route", s.handleRoutePreset)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
+	s.mux.HandleFunc("POST /v1/tts/config", s.handleTTSConfig)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("POST /v1/companion/tick", s.handleCompanionTick)
 	s.mux.HandleFunc("POST /v1/companion/widget", s.handleCompanionWidget)
@@ -725,7 +726,22 @@ func (s *Server) handleTTSVoices(w http.ResponseWriter, _ *http.Request) {
 	go tts.Warmup(context.Background())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"voices": tts.AvailableVoices(),
+		"config": tts.GetConfig(),
 	})
+}
+
+func (s *Server) handleTTSConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Voice string `json:"voice"`
+		Rate  string `json:"rate"`
+		Pitch string `json:"pitch"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	cfg := tts.SetConfig(req.Voice, req.Rate, req.Pitch)
+	writeJSON(w, http.StatusOK, cfg)
 }
 
 func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
