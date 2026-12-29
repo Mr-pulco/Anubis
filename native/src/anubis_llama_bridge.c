@@ -687,8 +687,9 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         return ANUBIS_ERR_NO_BACKEND;
     }
 
-    /* Construit le batch local (jusqu'à 6 tokens) : [curTok] + draft MTP + chaîne ngram-mod */
-    int32_t local_in[6];
+    /* Construit le batch local optimal (max 3 tokens, équivalent --spec-draft-n-max 2) :
+       au-delà, les misses GDN surchargent le GPU (87°C) et font baisser les tok/s. */
+    int32_t local_in[3];
     uint32_t local_cnt = 1;
     local_in[0] = input_tokens[0];
 
@@ -697,15 +698,12 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
             local_in[1] = g_llama.mtp_draft_tok;
             local_cnt = 2;
             g_llama.has_mtp_draft = 0;
-            /* Chaîne MTP (pos 1) + ngram-mod (pos 2..5) jusqu'à 6 tokens en 1 seule passe DDR4 */
             if (count > 2 && input_tokens[1] == local_in[1]) {
-                uint32_t lim = count > 6 ? 6 : count;
-                for (uint32_t i = 2; i < lim; ++i) {
-                    local_in[local_cnt++] = input_tokens[i];
-                }
+                local_in[2] = input_tokens[2];
+                local_cnt = 3;
             }
         } else if (count > 1) {
-            local_cnt = count > 6 ? 6 : count;
+            local_cnt = count > 3 ? 3 : count;
             for (uint32_t i = 1; i < local_cnt; ++i) {
                 local_in[i] = input_tokens[i];
             }

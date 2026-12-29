@@ -666,11 +666,13 @@ func (p *Passeur) generateWithLlamaOnThread(
 			return GenerateResult{}, err
 		}
 
-		// Speculative decoding exact MTP + ngram-mod (jusqu'à 6 tokens en 1 seule passe DDR4)
+		// Speculative decoding optimal MTP + ngram-mod (n_max=2, désactive ngram sous throttle thermique)
 		batchIn := []int32{curTok}
-		if draft := balance.PromptLookupSpeculate(history, 3, 5); len(draft) > 0 {
-			batchIn = append(batchIn, draft...)
-			p.specProposed.Add(uint64(len(draft)))
+		if !p.thermalThrottled.Load() {
+			if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
+				batchIn = append(batchIn, draft...)
+				p.specProposed.Add(uint64(len(draft)))
+			}
 		}
 
 		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature)
