@@ -182,10 +182,13 @@
     .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
 
     /* === MAIN BODY === */
-    .main { display: grid; grid-template-columns: 1fr 336px; height: 100%; min-height: 0; }
-    .main.no-inspector { grid-template-columns: 1fr 0px; }
+    .main { display: grid; grid-template-columns: 290px 1fr 336px; height: 100%; min-height: 0; }
+    .main.no-settings { grid-template-columns: 0px 1fr 336px; }
+    .main.no-settings .settings-pane { display: none; }
+    .main.no-inspector { grid-template-columns: 290px 1fr 0px; }
     .main.no-inspector .inspector { display: none; }
-    @media (max-width: 980px) { .main { grid-template-columns: 1fr; } .inspector { display: none; } }
+    .main.no-settings.no-inspector { grid-template-columns: 0px 1fr 0px; }
+    @media (max-width: 1120px) { .main { grid-template-columns: 1fr; } .settings-pane, .inspector { display: none; } }
 
     /* === CHAT === */
     .chat-col { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -365,36 +368,26 @@
       white-space: pre-wrap; word-break: break-word;
     }
 
-    /* === MODAL PARAMÈTRES === */
-    .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
-      display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px;
+    /* === COLONNE PARAMÈTRES (GAUCHE) === */
+    .settings-pane {
+      border-right: 1px solid var(--border); background: var(--bg-elev);
+      display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto;
     }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      width: 100%; max-width: 560px; background: var(--bg-elev);
-      border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
-      overflow: hidden;
-    }
-    .modal-head {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 18px; border-bottom: 1px solid var(--border);
-      font-size: 14px; font-weight: 600;
-    }
-    .modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; max-height: 75vh; overflow-y: auto; }
+    .settings-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
     .field { display: flex; flex-direction: column; gap: 5px; }
-    .field label { font-family: var(--mono); font-size: 11px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .5px; }
+    .field label { font-family: var(--mono); font-size: 10.5px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .5px; }
     .field textarea, .field input {
-      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-      color: var(--text); padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; outline: none;
+      width: 100%; background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); padding: 7px 9px; font-family: var(--mono); font-size: 12px; outline: none;
     }
-    .field textarea { resize: vertical; min-height: 96px; font-family: var(--sans); line-height: 1.45; }
+    .field textarea { resize: vertical; min-height: 115px; font-family: var(--sans); line-height: 1.45; }
     .field textarea:focus, .field input:focus { border-color: var(--accent); }
-    .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .modal-foot {
-      display: flex; justify-content: flex-end; gap: 8px;
-      padding: 12px 18px; border-top: 1px solid var(--border); background: var(--bg-card);
+    .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .settings-foot {
+      padding: 12px 16px; border-top: 1px solid var(--border); background: var(--bg-card);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
+    .save-note { font-family: var(--mono); font-size: 11px; color: var(--ok); }
   </style>
 </head>
 <body>
@@ -427,12 +420,57 @@
           <button class="theme-btn" data-set-theme="zinc-dark">Neutre</button>
           <button class="theme-btn" data-set-theme="mist-light">Clair</button>
         </div>
-        <button class="icon-btn" onclick="openSettings()">Paramètres</button>
+        <button class="icon-btn" onclick="toggleSettings()">Paramètres</button>
         <button class="icon-btn" onclick="toggleInspector()">Inspecteur</button>
       </div>
     </header>
 
     <div id="mainGrid" class="main">
+      <aside class="settings-pane">
+        <div class="panel" style="border-bottom:1px solid var(--border);">
+          <div class="panel-head" style="margin-bottom:0;">
+            <span>Paramètres</span>
+            <span id="cfgPresetName" style="color:var(--accent)">—</span>
+          </div>
+        </div>
+        <div class="settings-body">
+          <div class="field">
+            <label for="cfgSysPrompt">System Prompt</label>
+            <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
+          </div>
+          <div class="fields-grid">
+            <div class="field">
+              <label for="cfgTemp">Température</label>
+              <input id="cfgTemp" type="number" step="0.05" min="0" max="2" />
+            </div>
+            <div class="field">
+              <label for="cfgTopP">Top-P</label>
+              <input id="cfgTopP" type="number" step="0.05" min="0.05" max="1" />
+            </div>
+            <div class="field">
+              <label for="cfgRep">Repeat Pen.</label>
+              <input id="cfgRep" type="number" step="0.02" min="1" max="2" />
+            </div>
+            <div class="field">
+              <label for="cfgMaxTok">Max Tokens</label>
+              <input id="cfgMaxTok" type="number" step="128" min="64" max="8192" />
+            </div>
+            <div class="field">
+              <label for="cfgThreads">Threads CPU</label>
+              <input id="cfgThreads" type="number" step="1" min="1" max="16" />
+            </div>
+            <div class="field">
+              <label for="cfgCtx">Contexte Max</label>
+              <input id="cfgCtx" type="number" step="1024" min="1024" max="32768" />
+            </div>
+          </div>
+        </div>
+        <div class="settings-foot">
+          <span id="saveNote" class="save-note"></span>
+          <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
+        </div>
+      </aside>
+
       <section class="chat-col">
         <div id="chatFeed" class="chat-feed">
           <div id="welcome" class="welcome">
@@ -477,52 +515,6 @@
     </div>
   </div>
 
-  <!-- MODAL PARAMÈTRES & SYSTEM PROMPT -->
-  <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
-    <div class="modal">
-      <div class="modal-head">
-        <span>Paramètres — <span id="cfgPresetName" style="color:var(--accent)"></span></span>
-        <button class="copy-btn" onclick="closeSettings()">Fermer</button>
-      </div>
-      <div class="modal-body">
-        <div class="field">
-          <label for="cfgSysPrompt">System Prompt</label>
-          <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
-        </div>
-        <div class="fields-grid">
-          <div class="field">
-            <label for="cfgTemp">Température</label>
-            <input id="cfgTemp" type="number" step="0.05" min="0" max="2" />
-          </div>
-          <div class="field">
-            <label for="cfgTopP">Top-P</label>
-            <input id="cfgTopP" type="number" step="0.05" min="0.05" max="1" />
-          </div>
-          <div class="field">
-            <label for="cfgRep">Repeat Penalty</label>
-            <input id="cfgRep" type="number" step="0.02" min="1" max="2" />
-          </div>
-          <div class="field">
-            <label for="cfgMaxTok">Max Output Tokens</label>
-            <input id="cfgMaxTok" type="number" step="128" min="64" max="8192" />
-          </div>
-          <div class="field">
-            <label for="cfgThreads">Threads CPU</label>
-            <input id="cfgThreads" type="number" step="1" min="1" max="16" />
-          </div>
-          <div class="field">
-            <label for="cfgCtx">Contexte Max (La Balance)</label>
-            <input id="cfgCtx" type="number" step="1024" min="1024" max="32768" />
-          </div>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn btn-subtle" onclick="closeSettings()">Annuler</button>
-        <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
-      </div>
-    </div>
-  </div>
-
   <script>
     // === GESTION DES THÈMES ===
     function applyTheme(name) {
@@ -536,6 +528,10 @@
       b.addEventListener("click", () => applyTheme(b.dataset.setTheme));
     });
     applyTheme(localStorage.getItem("anubis_theme") || "cool-grey");
+
+    function toggleSettings() {
+      document.getElementById("mainGrid").classList.toggle("no-settings");
+    }
 
     function toggleInspector() {
       document.getElementById("mainGrid").classList.toggle("no-inspector");
@@ -975,12 +971,13 @@
         btn.onclick = () => activatePreset(p.id);
         el.appendChild(btn);
       });
+      syncSettingsFields();
     }
 
-    function openSettings() {
+    function syncSettingsFields() {
       const p = presetsCache.find(x => x.id === activePreset);
       if (!p) return;
-      document.getElementById("cfgPresetName").textContent = p.name;
+      document.getElementById("cfgPresetName").textContent = p.id;
       document.getElementById("cfgSysPrompt").value = p.system_prompt || "";
       document.getElementById("cfgTemp").value = p.sampling.temperature;
       document.getElementById("cfgTopP").value = p.sampling.top_p;
@@ -988,11 +985,6 @@
       document.getElementById("cfgMaxTok").value = p.thinking.max_output_tokens;
       document.getElementById("cfgThreads").value = p.thermal.max_cpu_threads;
       document.getElementById("cfgCtx").value = p.compactor.max_context_tokens;
-      document.getElementById("settingsModal").classList.add("open");
-    }
-
-    function closeSettings() {
-      document.getElementById("settingsModal").classList.remove("open");
     }
 
     async function saveSettings() {
@@ -1010,7 +1002,9 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      closeSettings();
+      const note = document.getElementById("saveNote");
+      note.textContent = "Appliqué";
+      setTimeout(() => note.textContent = "", 1500);
       await loadPresets();
       refreshLogs();
     }

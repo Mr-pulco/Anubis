@@ -223,6 +223,8 @@ typedef struct {
     const llama_vocab* vocab;
     int32_t n_vocab;
     llama_token eos_token;
+    llama_token nl_token;
+    llama_token nl2_token;
     llama_pos n_past;
     uint32_t prng;
     llama_token recent_gen[128];
@@ -523,6 +525,13 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.vocab = g_llama.get_vocab(g_llama.model);
     g_llama.n_vocab = g_llama.vocab_n_tokens ? g_llama.vocab_n_tokens(g_llama.vocab) : 32000;
     g_llama.eos_token = g_llama.vocab_eos ? g_llama.vocab_eos(g_llama.vocab) : 2;
+    g_llama.nl_token = -1;
+    g_llama.nl2_token = -1;
+    {
+        llama_token tmp[4];
+        if (g_llama.tokenize(g_llama.vocab, "\n", 1, tmp, 4, false, false) == 1) g_llama.nl_token = tmp[0];
+        if (g_llama.tokenize(g_llama.vocab, "\n\n", 2, tmp, 4, false, false) == 1) g_llama.nl2_token = tmp[0];
+    }
     g_llama.n_past = 0;
     g_llama.has_mtp_draft = 0;
     g_llama.spec_disabled = (cparams.n_rs_seq == 0) ? 1 : 0;
@@ -717,16 +726,28 @@ static void record_recent_token(llama_token tok) {
 }
 
 static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, float top_p, float repeat_penalty) {
-    /* Applique soit repeat_penalty du preset, soit presence_penalty=0.35 (jamais les deux en double) */
-    for (int r = 0; r < g_llama.recent_gen_len; ++r) {
-        llama_token rt = g_llama.recent_gen[r];
-        if (rt >= 0 && rt < n) {
-            if (repeat_penalty > 1.0f) {
-                if (logits[rt] > 0.0f) logits[rt] /= repeat_penalty;
-                else logits[rt] *= repeat_penalty;
-            } else {
-                logits[rt] -= 0.35f;
-            }
+    /* Pénalise chaque token unique AU PLUS UNE FOIS (les 64 derniers) et exclut les retours à la ligne \n */
+    int win = g_llama.recent_gen_len < 64 ? g_llama.recent_gen_len : 64;
+    llama_token seen[64];
+    int seen_cnt = 0;
+    for (int r = 0; r < win; ++r) {
+        int idx = (g_llama.recent_gen_pos - 1 - r + 128) % 128;
+        llama_token rt = g_llama.recent_gen[idx];
+        if (rt < 0 || rt >= n || rt == g_llama.nl_token || rt == g_llama.nl2_token) {
+            continue;
+        }
+        int dup = 0;
+        for (int s = 0; s < seen_cnt; ++s) {
+            if (seen[s] == rt) { dup = 1; break; }
+        }
+        if (dup) continue;
+        seen[seen_cnt++] = rt;
+
+        if (repeat_penalty > 1.0f) {
+            if (logits[rt] > 0.0f) logits[rt] /= repeat_penalty;
+            else logits[rt] *= repeat_penalty;
+        } else {
+            logits[rt] -= 0.35f;
         }
     }
 
