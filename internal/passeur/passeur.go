@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"anubis/internal/balance"
 	"anubis/internal/engine"
@@ -710,6 +711,7 @@ func (p *Passeur) generateWithLlamaOnThread(
 
 	var (
 		outBuf      strings.Builder
+		utf8Pending []byte
 		ttftMs      float64
 		decodeStart time.Time
 		generated   int
@@ -762,16 +764,35 @@ func (p *Passeur) generateWithLlamaOnThread(
 				hitEOS = true
 				break
 			}
+			// Réassemble les caractères UTF-8 multi-octets coupés sur 2 tokens BPE (évite )
+			utf8Pending = append(utf8Pending, piece...)
+			validLen := 0
+			for validLen < len(utf8Pending) {
+				if utf8.FullRune(utf8Pending[validLen:]) {
+					_, sz := utf8.DecodeRune(utf8Pending[validLen:])
+					validLen += sz
+				} else {
+					break
+				}
+			}
+			emitStr := ""
+			if validLen > 0 {
+				emitStr = string(utf8Pending[:validLen])
+				utf8Pending = utf8Pending[validLen:]
+			}
+
 			if generated == 0 {
 				ttftMs = float64(time.Since(tStart).Microseconds()) / 1000.0
 				decodeStart = time.Now()
 			}
-			outBuf.WriteString(piece)
+			if emitStr != "" {
+				outBuf.WriteString(emitStr)
+			}
 			history = append(history, nextTok)
 			generated++
 			curTok = nextTok
-			if onToken != nil && piece != "" {
-				if err := onToken(piece); err != nil {
+			if onToken != nil && emitStr != "" {
+				if err := onToken(emitStr); err != nil {
 					p.mu.Lock()
 					p.kvTokens = nil
 					p.mu.Unlock()

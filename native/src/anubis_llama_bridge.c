@@ -784,17 +784,11 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, f
             }
         }
 
-        /* Tri décroissant sur Top-32 pour appliquer Top-P (nucleus sampling) */
-        for (int a = 0; a < K - 1; ++a) {
-            for (int b = a + 1; b < K; ++b) {
-                if (top_val[b] > top_val[a]) {
-                    float tv = top_val[a]; top_val[a] = top_val[b]; top_val[b] = tv;
-                    int32_t ti = top_idx[a]; top_idx[a] = top_idx[b]; top_idx[b] = ti;
-                }
-            }
+        float max_l = top_val[0];
+        for (int j = 1; j < K; ++j) {
+            if (top_val[j] > max_l) max_l = top_val[j];
         }
 
-        float max_l = top_val[0];
         double probs[K];
         double sum = 0.0;
         for (int j = 0; j < K; ++j) {
@@ -804,7 +798,16 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, f
 
         double eff_sum = sum;
         int eff_k = K;
-        if (top_p > 0.0f && top_p < 1.0f && sum > 0.0) {
+        /* N'applique le tri Top-P que si top_p < 0.92 (évite O(K^2) inutile sinon) */
+        if (top_p > 0.0f && top_p < 0.92f && sum > 0.0) {
+            for (int a = 0; a < K - 1; ++a) {
+                for (int b = a + 1; b < K; ++b) {
+                    if (probs[b] > probs[a]) {
+                        double tp = probs[a]; probs[a] = probs[b]; probs[b] = tp;
+                        int32_t ti = top_idx[a]; top_idx[a] = top_idx[b]; top_idx[b] = ti;
+                    }
+                }
+            }
             double cum = 0.0;
             for (int j = 0; j < K; ++j) {
                 cum += probs[j] / sum;
