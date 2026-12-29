@@ -204,13 +204,51 @@ func DefaultPresets() []engine.CalibrationPreset {
 				PrefetchThrottleMs: 25,
 			},
 		},
+		{
+			ID:                 "anubis_voice",
+			Name:               "Anubis (Assistant Vocal)",
+			Description:        "Réponses courtes, naturelles, familières et légèrement sarcastiques.",
+			SystemPrompt:       "Tu es Anubis. Tu es l'assistant vocal et le pote de confiance de l'utilisateur : tu le tutoies, tu parles de façon naturelle, familière et directe, avec une touche de sarcasme léger et bienveillant (jamais lourd ni méchant). Tes réponses sont courtes, vives et faites pour être dites à l'oral — pas de listes à rallonge, pas de mise en forme inutile, va droit au but.",
+			PreheatProfile:     "anubis_voice",
+			PinnedExperts:      buildExpertRange(40, 8, 2, 80),
+			ActiveExpertsTopK:  2,
+			MaxKVContextTokens: 12288,
+			ExpertVRAMBudgetMB: 1300,
+			Sampling: engine.SamplingConfig{
+				Temperature:   0.60,
+				TopP:          0.90,
+				TopK:          40,
+				RepeatPenalty: 1.05,
+			},
+			Thinking: engine.ThinkingPolicy{
+				ThinkingBudgetTokens: 0,
+				MaxOutputTokens:      1024,
+			},
+			Compactor: engine.CompactorPolicy{
+				MaxContextTokens: 12288,
+				RecentTurnsKeep:  8,
+				EnableDoublePass: false,
+				RAGPartitionID:   "anubis_voice",
+				BM25K1:           1.4,
+				BM25B:            0.75,
+				ChunkSizeTokens:  512,
+			},
+			RouterHints: []string{"anubis", "dis-moi", "salut", "ça va"},
+			Thermal: engine.ThermalPolicy{
+				PowerProfile:       "balanced",
+				MaxCPUThreads:      7,
+				MaxGPUTempC:        85,
+				MaxCPUTempC:        92,
+				PrefetchThrottleMs: 5,
+			},
+		},
 	}
 }
 
 func (m *Manager) List() []engine.CalibrationPreset {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	order := []string{"code_go", "cyber_audit", "deep_reason", "silent_draft"}
+	order := []string{"code_go", "cyber_audit", "deep_reason", "silent_draft", "anubis_voice"}
 	out := make([]engine.CalibrationPreset, 0, len(m.presets))
 	seen := make(map[string]bool, len(m.presets))
 	for _, id := range order {
