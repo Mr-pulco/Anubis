@@ -1816,9 +1816,44 @@
       } catch (_) {}
     }
 
+    let nativeMicMode = false;
+
+    function handleSpokenText(spoken) {
+      if (!spoken) {
+        showMascotBubble("Je n'ai rien entendu (vérifie le micro Windows).", 3500);
+        setMascotState("idle", "VEILLE");
+        return;
+      }
+      if (!voiceEnabled) {
+        voiceEnabled = true;
+        localStorage.setItem("anubis_voice", "1");
+        refreshVoiceBtn();
+      }
+      const input = document.getElementById("promptInput");
+      input.value = spoken;
+      sendChat();
+    }
+
     async function toggleMic(e) {
       if (e) e.stopPropagation();
       const btn = document.getElementById("btnMic");
+      if (micRecording && nativeMicMode) {
+        micRecording = false;
+        nativeMicMode = false;
+        if (btn) { btn.classList.remove("listening"); btn.textContent = "Parler"; }
+        setMascotState("prefill", "TRANSCRIT");
+        showMascotBubble("Transcription...", 2500);
+        try {
+          const res = await fetch("/v1/stt/record/stop", { method: "POST" });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+          handleSpokenText((data.text || "").trim());
+        } catch (err) {
+          showMascotBubble("Erreur STT : " + err.message, 4500);
+          setMascotState("error", "ERREUR");
+        }
+        return;
+      }
       if (micRecording && micRecorder) {
         micRecording = false;
         stopMicMeter();
@@ -1827,73 +1862,72 @@
         try { micRecorder.stop(); } catch (_) {}
         return;
       }
-      if (!navigator.mediaDevices?.getUserMedia) {
-        showMascotBubble("Micro indisponible (contexte HTTP/permissions).");
-        return;
-      }
       stopVoice();
-      try {
-        const audioConstraints = {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        };
-        if (selectedMicId) audioConstraints.deviceId = { exact: selectedMicId };
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-        populateMicSelect();
-        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus") ? "audio/ogg;codecs=opus" : "");
-        micChunks = [];
-        micRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
-        micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
-        micRecorder.onstop = async () => {
-          stopMicMeter();
-          if (micStream) {
-            micStream.getTracks().forEach(t => t.stop());
-            micStream = null;
-          }
-          const blobType = micRecorder.mimeType || "audio/webm";
-          const audioBlob = new Blob(micChunks, { type: blobType });
-          if (audioBlob.size < 400) {
-            showMascotBubble("Audio trop court.", 2500);
-            setMascotState("idle", "VEILLE");
-            return;
-          }
-          showMascotBubble("Transcription...", 2500);
-          try {
-            const res = await fetch("/v1/stt", {
-              method: "POST",
-              headers: { "Content-Type": blobType },
-              body: audioBlob
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-            const spoken = (data.text || "").trim();
-            if (!spoken) {
-              showMascotBubble("Je n'ai rien entendu (vérifie le micro dans Config).", 3500);
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          const audioConstraints = {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          };
+          if (selectedMicId) audioConstraints.deviceId = { exact: selectedMicId };
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+          populateMicSelect();
+          const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? "audio/webm;codecs=opus"
+            : (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus") ? "audio/ogg;codecs=opus" : "");
+          micChunks = [];
+          micRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
+          micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
+          micRecorder.onstop = async () => {
+            stopMicMeter();
+            if (micStream) {
+              micStream.getTracks().forEach(t => t.stop());
+              micStream = null;
+            }
+            const blobType = micRecorder.mimeType || "audio/webm";
+            const audioBlob = new Blob(micChunks, { type: blobType });
+            if (audioBlob.size < 400) {
+              showMascotBubble("Audio trop court.", 2500);
               setMascotState("idle", "VEILLE");
               return;
             }
-            if (!voiceEnabled) {
-              voiceEnabled = true;
-              localStorage.setItem("anubis_voice", "1");
-              refreshVoiceBtn();
+            showMascotBubble("Transcription...", 2500);
+            try {
+              const res = await fetch("/v1/stt", {
+                method: "POST",
+                headers: { "Content-Type": blobType },
+                body: audioBlob
+              });
+              const data = await res.json();
+              if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+              handleSpokenText((data.text || "").trim());
+            } catch (err) {
+              showMascotBubble("Erreur STT : " + err.message, 4500);
+              setMascotState("error", "ERREUR");
             }
-            const input = document.getElementById("promptInput");
-            input.value = spoken;
-            sendChat();
-          } catch (err) {
-            showMascotBubble("Erreur STT : " + err.message, 4500);
-            setMascotState("error", "ERREUR");
-          }
-        };
-        micRecorder.start(250);
+          };
+          micRecorder.start(250);
+          micRecording = true;
+          nativeMicMode = false;
+          if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
+          setMascotState("listening", "ÉCOUTE");
+          startMicMeter(micStream);
+          showMascotBubble("Je t'écoute... (clique sur Stop pour envoyer)", 6000);
+          return;
+        } catch (_) {
+          // Fallback silencieux vers la capture micro Windows native côté serveur Go
+        }
+      }
+      try {
+        const res = await fetch("/v1/stt/record/start", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
         micRecording = true;
+        nativeMicMode = true;
         if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
-        setMascotState("listening", "ÉCOUTE");
-        startMicMeter(micStream);
-        showMascotBubble("Je t'écoute... (clique sur Stop pour envoyer)", 6000);
+        setMascotState("listening", "ÉCOUTE WIN");
+        showMascotBubble("Écoute Windows directe... (clique sur Stop pour envoyer)", 6000);
       } catch (err) {
         showMascotBubble("Micro refusé : " + err.message, 4000);
         setMascotState("error", "ERREUR");

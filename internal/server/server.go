@@ -35,6 +35,7 @@ type Server struct {
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
 	sttEngine   *stt.Engine
+	nativeRec   *stt.NativeRecorder
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -63,6 +64,7 @@ func New(
 		reclaimer: rec,
 		telemetry: tel,
 		sttEngine: stt.NewEngine(),
+		nativeRec: stt.NewNativeRecorder(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -99,6 +101,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("POST /v1/stt", s.handleSTT)
+	s.mux.HandleFunc("POST /v1/stt/record/start", s.handleSTTRecordStart)
+	s.mux.HandleFunc("POST /v1/stt/record/stop", s.handleSTTRecordStop)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -775,6 +779,38 @@ func (s *Server) handleSTT(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[STT] %d octets (%s) -> %q", len(body), ext, txt)
 	writeJSON(w, http.StatusOK, map[string]string{"text": txt})
+}
+
+func (s *Server) handleSTTRecordStart(w http.ResponseWriter, _ *http.Request) {
+	if s.nativeRec == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Capture native indisponible"})
+		return
+	}
+	if err := s.nativeRec.Start(); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "recording"})
+}
+
+func (s *Server) handleSTTRecordStop(w http.ResponseWriter, r *http.Request) {
+	if s.nativeRec == nil || s.sttEngine == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "STT natif indisponible"})
+		return
+	}
+	wav, peak, err := s.nativeRec.Stop()
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	txt, err := s.sttEngine.Transcribe(r.Context(), wav, ".wav")
+	if err != nil {
+		log.Printf("[STT-Win] erreur (%d octets, peak=%.4f): %v", len(wav), peak, err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[STT-Win] %d octets (peak=%.4f) -> %q", len(wav), peak, txt)
+	writeJSON(w, http.StatusOK, map[string]any{"text": txt, "peak": peak})
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
