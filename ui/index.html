@@ -207,8 +207,36 @@
       padding: 10px 15px; max-width: 82%;
     }
     .msg.assistant .msg-bubble {
-      background: transparent; padding: 2px 4px; width: 100%;
+      background: transparent; padding: 2px 4px; width: 100%; white-space: normal;
     }
+    .msg-bubble h1, .msg-bubble h2, .msg-bubble h3, .msg-bubble h4 {
+      margin: 14px 0 6px; font-weight: 600; line-height: 1.3; color: var(--text);
+    }
+    .msg-bubble h1 { font-size: 19px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+    .msg-bubble h2 { font-size: 16.5px; }
+    .msg-bubble h3 { font-size: 15px; color: var(--accent); }
+    .msg-bubble h4 { font-size: 14px; color: var(--text-soft); }
+    .msg-bubble p { margin: 6px 0; }
+    .msg-bubble ul, .msg-bubble ol { margin: 6px 0; padding-left: 22px; }
+    .msg-bubble li { margin: 3px 0; }
+    .msg-bubble blockquote {
+      margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--accent);
+      background: var(--bg-elev); color: var(--text-soft); border-radius: 0 6px 6px 0;
+    }
+    .msg-bubble hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+    .msg-bubble a { color: var(--accent); text-decoration: none; }
+    .msg-bubble a:hover { text-decoration: underline; }
+    .md-table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; }
+    .msg-bubble table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--bg-elev); }
+    .msg-bubble th, .msg-bubble td {
+      padding: 7px 11px; text-align: left; border-bottom: 1px solid var(--border);
+    }
+    .msg-bubble th {
+      background: var(--bg-card); font-weight: 600; color: var(--text);
+      font-size: 12px; letter-spacing: .3px;
+    }
+    .msg-bubble tr:last-child td { border-bottom: none; }
+    .msg-bubble tr:hover td { background: var(--bg-hover); }
 
     .code-wrap {
       margin: 10px 0; border-radius: 8px; overflow: hidden;
@@ -508,6 +536,131 @@
       return out;
     }
 
+    function formatInlineMarkdown(raw) {
+      let s = escapeHtml(raw);
+      const inlines = [];
+      s = s.replace(/`([^`\n]+)`/g, (_, code) => {
+        const idx = inlines.length;
+        inlines.push(`<code class="inline">${code}</code>`);
+        return `@@INL_${idx}@@`;
+      });
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      s = s.replace(/\*\*\*([^\n*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+      s = s.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/\*([^\n*]+)\*/g, "<em>$1</em>");
+      s = s.replace(/~~([^\n~]+)~~/g, "<del>$1</del>");
+      inlines.forEach((h, i) => { s = s.replace(`@@INL_${i}@@`, h); });
+      return s;
+    }
+
+    function renderMarkdownBlocks(md, codeBlocks) {
+      const lines = md.split("\n");
+      let html = "";
+      let i = 0;
+
+      const isTableRow = (l) => /^\s*\|.*\|\s*$/.test(l);
+      const isTableSep = (l) => /^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/.test(l);
+      const splitCells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) { i++; continue; }
+
+        // Placeholder bloc de code
+        const cbMatch = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
+        if (cbMatch) {
+          html += codeBlocks[Number(cbMatch[1])];
+          i++;
+          continue;
+        }
+
+        // Ligne horizontale
+        if (/^(?:---|\*\*\*|___)\s*$/.test(trimmed)) {
+          html += "<hr />";
+          i++;
+          continue;
+        }
+
+        // Titres #..####
+        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+          const lvl = hMatch[1].length;
+          html += `<h${lvl}>${formatInlineMarkdown(hMatch[2])}</h${lvl}>`;
+          i++;
+          continue;
+        }
+
+        // Tableaux Markdown
+        if (isTableRow(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const headers = splitCells(line);
+          i += 2;
+          let rowsHtml = "";
+          while (i < lines.length && isTableRow(lines[i])) {
+            const cells = splitCells(lines[i]);
+            rowsHtml += "<tr>" + headers.map((_, ci) => `<td>${formatInlineMarkdown(cells[ci] || "")}</td>`).join("") + "</tr>";
+            i++;
+          }
+          const thHtml = headers.map(h => `<th>${formatInlineMarkdown(h)}</th>`).join("");
+          html += `<div class="md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+          continue;
+        }
+
+        // Citation >
+        if (/^>\s?/.test(trimmed)) {
+          let qLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+            qLines.push(formatInlineMarkdown(lines[i].trim().replace(/^>\s?/, "")));
+            i++;
+          }
+          html += `<blockquote>${qLines.join("<br />")}</blockquote>`;
+          continue;
+        }
+
+        // Liste non ordonnée (- / *)
+        if (/^[-*]\s+/.test(trimmed)) {
+          let items = [];
+          while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+            items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*]\s+/, ""))}</li>`);
+            i++;
+          }
+          html += `<ul>${items.join("")}</ul>`;
+          continue;
+        }
+
+        // Liste ordonnée (1. )
+        if (/^\d+\.\s+/.test(trimmed)) {
+          let items = [];
+          while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+            items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+            i++;
+          }
+          html += `<ol>${items.join("")}</ol>`;
+          continue;
+        }
+
+        // Paragraphe standard
+        let pLines = [];
+        while (i < lines.length) {
+          const cur = lines[i];
+          const ct = cur.trim();
+          if (!ct || /^@@CODEBLOCK_\d+@@$/.test(ct) || /^#{1,4}\s+/.test(ct) ||
+              /^(?:---|\*\*\*|___)\s*$/.test(ct) || /^>\s?/.test(ct) ||
+              /^[-*]\s+/.test(ct) || /^\d+\.\s+/.test(ct) ||
+              (isTableRow(cur) && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+            break;
+          }
+          pLines.push(formatInlineMarkdown(cur));
+          i++;
+        }
+        if (pLines.length > 0) {
+          html += `<p>${pLines.join("<br />")}</p>`;
+        }
+      }
+      return html;
+    }
+
     function renderAssistant(raw) {
       let thinkHtml = "";
       let mainText = raw;
@@ -532,18 +685,17 @@
         const idx = codeBlocks.length;
         const hl = highlightCode(code, (lang || "").toLowerCase());
         codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${escapeHtml(lang || "code")}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${hl}</code></pre></div>`);
-        return `@@CODEBLOCK_${idx}@@`;
+        return `\n@@CODEBLOCK_${idx}@@\n`;
       });
       // 2. Bloc de code ouvert en cours de streaming ou interrompu par Stop
       withPlaceholders = withPlaceholders.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*)$/, (_, lang, code) => {
         const idx = codeBlocks.length;
         const hl = highlightCode(code, (lang || "").toLowerCase());
         codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${escapeHtml(lang || "code")}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${hl}</code></pre></div>`);
-        return `@@CODEBLOCK_${idx}@@`;
+        return `\n@@CODEBLOCK_${idx}@@\n`;
       });
-      let escaped = escapeHtml(withPlaceholders).replace(/`([^`\n]+)`/g, '<code class="inline">$1</code>');
-      codeBlocks.forEach((blk, idx) => { escaped = escaped.replace(`@@CODEBLOCK_${idx}@@`, blk); });
-      return thinkHtml + escaped;
+
+      return thinkHtml + renderMarkdownBlocks(withPlaceholders, codeBlocks);
     }
 
     function copyCode(btn) {
