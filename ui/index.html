@@ -357,13 +357,6 @@
     }
     .preset-item.active .preset-badge { color: var(--accent); border-color: var(--accent); }
 
-    .preheat-form { display: flex; gap: 6px; }
-    .preheat-form input {
-      flex: 1; background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-      color: var(--text); padding: 7px 10px; font-family: var(--mono); font-size: 11.5px; outline: none;
-    }
-    .preheat-form input:focus { border-color: var(--accent); }
-
     .logs-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; }
     pre#logs {
       flex: 1; margin: 0; background: var(--bg-code); border: 1px solid var(--border);
@@ -439,14 +432,6 @@
         <div class="panel">
           <div class="panel-head"><span>Presets</span><span id="presetSwitchMs"></span></div>
           <div id="presets" class="preset-list"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head"><span>Préchauffage MoE</span><span id="preheatStat"></span></div>
-          <div class="preheat-form">
-            <input id="freeText" type="text" placeholder="Sujet ou domaine..." />
-            <button class="btn btn-subtle" onclick="sendPreheat()">Go</button>
-          </div>
         </div>
 
         <div class="logs-panel">
@@ -894,7 +879,7 @@
       if (e.key === "Escape" && abortCtrl) stopChat();
     });
 
-    // === PRESETS, PREHEAT, LOGS, TELEMETRY ===
+    // === PRESETS, LOGS, TELEMETRY ===
     async function loadPresets() {
       const res = await fetch("/v1/presets");
       const data = await res.json();
@@ -921,24 +906,6 @@
       await loadPresets();
       refreshLogs();
     }
-
-    async function sendPreheat() {
-      const text = document.getElementById("freeText").value.trim();
-      if (!text) return;
-      const res = await fetch("/v1/experts/preheat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "free_text", text, vram_budget_mb: 1400 })
-      });
-      const out = await res.json();
-      document.getElementById("preheatStat").textContent = `${out.promoted_experts} exp`;
-      refreshLogs();
-    }
-
-    document.getElementById("freeText").addEventListener("input", () => {
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(sendPreheat, 400);
-    });
 
     async function refreshLogs() {
       try {
