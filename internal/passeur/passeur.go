@@ -18,6 +18,7 @@ type Config struct {
 	ModelPath          string
 	DLLPath            string
 	LlamaDLLPath       string
+	LlamaServerPath    string
 	NGPULayers         int32
 	ContextSize        uint32
 	NumLayers          uint32
@@ -35,6 +36,7 @@ type Passeur struct {
 	mu           sync.Mutex
 	cfg          Config
 	bridge       *NativeBridge
+	sidecar      *Sidecar
 	ggufInfo     *GGUFInfo
 	tokenizer    *balance.Tokenizer
 	vramBudgetMB atomic.Uint32
@@ -99,10 +101,19 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 		}
 	}
 
+	if cfg.LlamaServerPath != "" && cfg.ModelPath != "" {
+		sc, scErr := StartSidecar(cfg.LlamaServerPath, cfg.ModelPath, cfg.ContextSize, cfg.CPUThreads)
+		if scErr != nil {
+			log.Printf("[Passeur][MTP] Échec sidecar: %v (bascule sur llama.dll)", scErr)
+		} else {
+			p.sidecar = sc
+		}
+	}
+
 	bridge, err := LoadNativeBridge(cfg.DLLPath)
 	if err == nil {
 		useCUDA := uint32(0)
-		if cfg.UseCUDA {
+		if cfg.UseCUDA && p.sidecar == nil {
 			useCUDA = 1
 		}
 		if initErr := bridge.Init(cEngineConfig{
@@ -116,7 +127,7 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 			DoubleBufferMB:     16,
 		}); initErr == nil {
 			p.bridge = bridge
-			if cfg.ModelPath != "" {
+			if cfg.ModelPath != "" && p.sidecar == nil {
 				nCtx := cfg.ContextSize
 				if nCtx == 0 {
 					nCtx = 4096
@@ -137,6 +148,10 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 func (p *Passeur) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.sidecar != nil {
+		p.sidecar.Close()
+		p.sidecar = nil
+	}
 	if p.bridge != nil {
 		p.bridge.Shutdown()
 		p.bridge = nil
@@ -148,6 +163,9 @@ func (p *Passeur) UsingNativeDLL() bool {
 }
 
 func (p *Passeur) UsingLlamaBackend() bool {
+	if p.sidecar != nil {
+		return true
+	}
 	if p.bridge == nil {
 		return false
 	}
@@ -267,6 +285,11 @@ func (p *Passeur) GenerateStream(
 	threads := uint32(preset.Thermal.MaxCPUThreads)
 	if threads == 0 {
 		threads = p.cfg.CPUThreads
+	}
+
+	// Mode worker MTP haute perf (draft-mtp + ngram-mod -> 30+ tok/s)
+	if p.sidecar != nil {
+		return p.sidecar.GenerateStream(ctx, promptText, preset, maxTokens, onToken)
 	}
 
 	// Mode inférence GGUF réelle via llama.dll si chargée

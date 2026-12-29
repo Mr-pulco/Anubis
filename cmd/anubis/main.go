@@ -69,6 +69,7 @@ func runServe(args []string) {
 	modelPath := fs.String("model", "", "Chemin vers le modèle .gguf")
 	dllPath := fs.String("dll", "", "Chemin explicite vers anubis_core.dll")
 	llamaDLL := fs.String("llama-dll", "llama.dll", "Chemin vers llama.dll (inférence GGUF réelle)")
+	llamaServer := fs.String("llama-server", "", "Chemin vers llama-server.exe (active draft-mtp + ngram-mod 30+ tok/s)")
 	nGPULayers := fs.Int("n-gpu-layers", -1, "Couches GPU (-1 = mode -cmoe : 100% couches denses GPU + experts MoE CPU)")
 	ctxSize := fs.Uint("ctx", 12288, "Taille de la fenêtre de contexte (tokens)")
 	useCUDA := fs.Bool("use-cuda", true, "Activer le Driver CUDA réel (nvcuda.dll) pour le double buffering DMA")
@@ -156,10 +157,11 @@ func runServe(args []string) {
 	defer comp.Close()
 
 	pas, err := passeur.New(passeur.Config{
-		ModelPath:    *modelPath,
-		DLLPath:      *dllPath,
-		LlamaDLLPath: *llamaDLL,
-		NGPULayers:   int32(*nGPULayers),
+		ModelPath:       *modelPath,
+		DLLPath:         *dllPath,
+		LlamaDLLPath:    *llamaDLL,
+		LlamaServerPath: *llamaServer,
+		NGPULayers:      int32(*nGPULayers),
 		ContextSize:  uint32(*ctxSize),
 		VRAMBudgetMB: uint32(*vramMB),
 		CPUThreads:   uint32(*cpuThreads),

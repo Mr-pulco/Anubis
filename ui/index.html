@@ -24,6 +24,12 @@
       --danger: #e06c75;
       --user-bg: #20252f;
       --shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+      --syn-kw: #8ab4f8;
+      --syn-type: #7dd3c0;
+      --syn-str: #b8d8a0;
+      --syn-num: #e0b484;
+      --syn-fn: #c4b5fd;
+      --syn-cmt: #636d83;
     }
 
     [data-theme="warm-grey"] {
@@ -44,6 +50,12 @@
       --danger: #d96b6b;
       --user-bg: #27231f;
       --shadow: 0 8px 28px rgba(0, 0, 0, 0.30);
+      --syn-kw: #d4a373;
+      --syn-type: #9ec1a3;
+      --syn-str: #c9b97e;
+      --syn-num: #df9a85;
+      --syn-fn: #b8b2d8;
+      --syn-cmt: #756d63;
     }
 
     [data-theme="zinc-dark"] {
@@ -64,6 +76,12 @@
       --danger: #f87171;
       --user-bg: #222226;
       --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      --syn-kw: #93c5fd;
+      --syn-type: #6ee7b7;
+      --syn-str: #bef264;
+      --syn-num: #fdba74;
+      --syn-fn: #d8b4fe;
+      --syn-cmt: #71717a;
     }
 
     [data-theme="mist-light"] {
@@ -84,6 +102,12 @@
       --danger: #c83e4d;
       --user-bg: #e2e6ec;
       --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --syn-kw: #1d4ed8;
+      --syn-type: #0f766e;
+      --syn-str: #15803d;
+      --syn-num: #b45309;
+      --syn-fn: #6d28d9;
+      --syn-cmt: #64748b;
     }
 
     :root {
@@ -204,6 +228,12 @@
       margin: 0; padding: 12px 14px; overflow-x: auto;
       font-family: var(--mono); font-size: 12.5px; line-height: 1.5; color: var(--text);
     }
+    .tok-kw { color: var(--syn-kw); font-weight: 500; }
+    .tok-type { color: var(--syn-type); }
+    .tok-str { color: var(--syn-str); }
+    .tok-num { color: var(--syn-num); }
+    .tok-fn { color: var(--syn-fn); }
+    .tok-cmt { color: var(--syn-cmt); font-style: italic; }
     .msg-bubble code.inline {
       font-family: var(--mono); font-size: 12.5px;
       background: var(--bg-card); border: 1px solid var(--border);
@@ -434,6 +464,50 @@
       return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
+    function highlightCode(rawCode, lang) {
+      const kwSet = new Set([
+        "func","package","import","return","if","else","for","range","switch","case","default","break","continue",
+        "go","defer","select","chan","map","struct","interface","type","var","const","nil","true","false",
+        "def","class","from","as","with","try","except","finally","raise","yield","lambda","async","await","None","True","False","in","not","and","or",
+        "function","let","export","new","this","null","undefined","typeof","instanceof","while","do","catch","throw",
+        "int","void","char","float","double","bool","static","extern","typedef","enum","sizeof","unsigned","signed","include","define",
+        "fn","pub","mut","impl","trait","match","use","mod","crate","self","Self","Some","Ok","Err",
+        "param","foreach","elseif","trap","filter","workflow","begin","process","end"
+      ]);
+      const typeSet = new Set([
+        "string","error","byte","rune","any","uintptr","int8","int16","int32","int64","uint","uint8","uint16","uint32","uint64","float32","float64",
+        "size_t","int32_t","uint32_t","uint64_t","int64_t","uint8_t","bool","String","Vec","Option","Result","Promise","Array","Object","Map","Set"
+      ]);
+
+      const tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+      let out = "";
+      let last = 0;
+      let m;
+      while ((m = tokenRe.exec(rawCode)) !== null) {
+        if (m.index > last) out += escapeHtml(rawCode.slice(last, m.index));
+        const tok = m[0];
+        const esc = escapeHtml(tok);
+        if (tok.startsWith("//") || tok.startsWith("/*") || (tok.startsWith("#") && lang !== "c" && lang !== "cpp" && lang !== "cuda")) {
+          out += `<span class="tok-cmt">${esc}</span>`;
+        } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) {
+          out += `<span class="tok-str">${esc}</span>`;
+        } else if (/^(0x[0-9a-fA-F]+|\d)/.test(tok)) {
+          out += `<span class="tok-num">${esc}</span>`;
+        } else if (kwSet.has(tok)) {
+          out += `<span class="tok-kw">${esc}</span>`;
+        } else if (typeSet.has(tok)) {
+          out += `<span class="tok-type">${esc}</span>`;
+        } else if (rawCode[tokenRe.lastIndex] === "(") {
+          out += `<span class="tok-fn">${esc}</span>`;
+        } else {
+          out += esc;
+        }
+        last = tokenRe.lastIndex;
+      }
+      if (last < rawCode.length) out += escapeHtml(rawCode.slice(last));
+      return out;
+    }
+
     function renderAssistant(raw) {
       let thinkHtml = "";
       let mainText = raw;
@@ -454,18 +528,20 @@
       let codeBlocks = [];
       let normalized = mainText.replace(/\r\n/g, "\n");
       // 1. Blocs de code fermés ```lang\n...\n```
-      let escaped = escapeHtml(normalized).replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
+      let withPlaceholders = normalized.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
         const idx = codeBlocks.length;
-        codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${lang || "code"}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${code}</code></pre></div>`);
+        const hl = highlightCode(code, (lang || "").toLowerCase());
+        codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${escapeHtml(lang || "code")}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${hl}</code></pre></div>`);
         return `@@CODEBLOCK_${idx}@@`;
       });
       // 2. Bloc de code ouvert en cours de streaming ou interrompu par Stop
-      escaped = escaped.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*)$/, (_, lang, code) => {
+      withPlaceholders = withPlaceholders.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*)$/, (_, lang, code) => {
         const idx = codeBlocks.length;
-        codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${lang || "code"}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${code}</code></pre></div>`);
+        const hl = highlightCode(code, (lang || "").toLowerCase());
+        codeBlocks.push(`<div class="code-wrap"><div class="code-head"><span>${escapeHtml(lang || "code")}</span><button class="copy-btn" onclick="copyCode(this)">Copier</button></div><pre><code>${hl}</code></pre></div>`);
         return `@@CODEBLOCK_${idx}@@`;
       });
-      escaped = escaped.replace(/`([^`\n]+)`/g, '<code class="inline">$1</code>');
+      let escaped = escapeHtml(withPlaceholders).replace(/`([^`\n]+)`/g, '<code class="inline">$1</code>');
       codeBlocks.forEach((blk, idx) => { escaped = escaped.replace(`@@CODEBLOCK_${idx}@@`, blk); });
       return thinkHtml + escaped;
     }
