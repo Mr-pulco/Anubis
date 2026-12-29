@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anubis — Console d'Inférence</title>
+  <style>
+    :root { --bg: #0c0e12; --panel: #151922; --border: #252c3b; --fg: #e2e8f0; --muted: #8b95a5; --accent: #d4a017; --ok: #22c55e; --warn: #ef4444; }
+    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: 18px; color: var(--accent); letter-spacing: 1px; }
+    .sub { color: var(--muted); font-size: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+    .preset-btn { width: 100%; text-align: left; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; cursor: pointer; }
+    .preset-btn:hover { border-color: var(--accent); }
+    .preset-btn.active { border-color: var(--accent); background: #1f1b10; }
+    .preset-title { font-weight: bold; font-size: 13px; color: var(--accent); }
+    .preset-desc { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .metric { background: #10131a; border: 1px solid var(--border); padding: 8px; border-radius: 4px; }
+    .metric .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .metric .v { font-size: 15px; font-weight: bold; margin-top: 3px; }
+    .row { display: flex; gap: 8px; margin-top: 8px; }
+    input[type="text"] { flex: 1; background: #10131a; border: 1px solid var(--border); color: var(--fg); padding: 8px; border-radius: 4px; }
+    button.act { background: var(--accent); color: #0c0e12; border: none; padding: 8px 14px; font-weight: bold; border-radius: 4px; cursor: pointer; }
+    #log { margin-top: 10px; font-size: 11px; color: var(--ok); min-height: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>ANUBIS — MOTEUR HYBRIDE</h1>
+      <div class="sub">La Balance (BM25) · L'Embaumement (KV/GDN) · Le Passeur (CUDA/AVX2)</div>
+    </div>
+    <div id="status" class="sub">SSE: connexion...</div>
+  </header>
+
+  <section class="card" style="margin-bottom:16px;">
+    <div class="sub" style="margin-bottom:8px;">TÉLÉMÉTRIE TEMPS RÉEL (/v1/telemetry/stream)</div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Profil actif</div><div class="v" id="m_preset">—</div></div>
+      <div class="metric"><div class="k">Decode tok/s</div><div class="v" id="m_toks">0.0</div></div>
+      <div class="metric"><div class="k">TTFT (ms)</div><div class="v" id="m_ttft">0.0</div></div>
+      <div class="metric"><div class="k">Hot Expert Hit</div><div class="v" id="m_hit">0%</div></div>
+      <div class="metric"><div class="k">DMA Bubble (ms)</div><div class="v" id="m_dma">0.00</div></div>
+      <div class="metric"><div class="k">VRAM utilisée</div><div class="v" id="m_vram">0 / 0 Mo</div></div>
+      <div class="metric"><div class="k">Temp GPU / CPU</div><div class="v" id="m_temp">—</div></div>
+      <div class="metric"><div class="k">Reclaimer RAM</div><div class="v" id="m_reclaim">idle</div></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:16px;">
+    <div class="sub" style="margin-bottom:8px;">CALIBRATION PRESETS (Bascule Atomique)</div>
+    <div id="presets" class="grid"></div>
+  </section>
+
+  <section class="card">
+    <div class="sub">PRÉCHAUFFAGE DÉTERMINISTE D'EXPERTS (free_text · debounce 400 ms)</div>
+    <div class="row">
+      <input id="freeText" type="text" placeholder="Ex: analyse paquet tcp wireshark cve-2025 ou kernel cuda sm_86..." />
+      <button class="act" onclick="sendPreheat()">Préchauffer</button>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <script>
+    let activePreset = "";
+    let debounceTimer = null;
+
+    async function loadPresets() {
+      const res = await fetch("/v1/presets");
+      const data = await res.json();
+      activePreset = data.active;
+      renderPresets(data.presets || []);
+    }
+
+    function renderPresets(list) {
+      const el = document.getElementById("presets");
+      el.innerHTML = "";
+      list.forEach(p => {
+        const btn = document.createElement("button");
+        btn.className = "preset-btn" + (p.id === activePreset ? " active" : "");
+        btn.innerHTML = `<div class="preset-title">${p.name} (${p.id})</div>
+          <div class="preset-desc">${p.description}</div>
+          <div class="preset-desc">Top-K:${p.active_experts_top_k} · VRAM:${p.expert_vram_budget_mb} Mo · Power:${p.thermal.power_profile}</div>`;
+        btn.onclick = () => activatePreset(p.id);
+        el.appendChild(btn);
+      });
+    }
+
+    async function activatePreset(id) {
+      const res = await fetch("/v1/presets/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset_id: id })
+      });
+      const out = await res.json();
+      document.getElementById("log").textContent = `Preset '${id}' activé en ${out.switch_ms?.toFixed(2)} ms (experts promus: ${out.promoted_experts}, KV cache hit: ${out.kv_cache_hit})`;
+      await loadPresets();
+    }
+
+    async function sendPreheat() {
+      const text = document.getElementById("freeText").value.trim();
+      if (!text) return;
+      const res = await fetch("/v1/experts/preheat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "free_text", text, vram_budget_mb: 1400 })
+      });
+      const out = await res.json();
+      document.getElementById("log").textContent = `Préchauffage free_text (${out.resolved_profile}): ${out.promoted_experts} experts en ${out.duration_ms?.toFixed(2)} ms`;
+    }
+
+    document.getElementById("freeText").addEventListener("input", () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(sendPreheat, 400);
+    });
+
+    function connectTelemetry() {
+      const es = new EventSource("/v1/telemetry/stream");
+      es.onopen = () => document.getElementById("status").textContent = "SSE: connecté";
+      es.onerror = () => document.getElementById("status").textContent = "SSE: reconnexion...";
+      es.onmessage = (ev) => {
+        const s = JSON.parse(ev.data);
+        document.getElementById("m_preset").textContent = `${s.active_preset} (${s.power_profile})`;
+        document.getElementById("m_toks").textContent = (s.decode_tok_per_s || 0).toFixed(1);
+        document.getElementById("m_ttft").textContent = (s.ttft_ms || 0).toFixed(2);
+        document.getElementById("m_hit").textContent = ((s.hot_expert_hit_ratio || 0) * 100).toFixed(1) + "%";
+        document.getElementById("m_dma").textContent = (s.dma_bubble_ms || 0).toFixed(2);
+        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)} / ${s.vram_budget_mb || 0} Mo`;
+        document.getElementById("m_temp").textContent = `${(s.gpu_temp_c || 0).toFixed(0)}°C / ${(s.cpu_temp_c || 0).toFixed(0)}°C` + (s.thermal_throttled ? " [THROTTLE]" : "");
+        document.getElementById("m_reclaim").textContent = `${s.reclaimer_status} (${(s.ram_reclaimed_mb || 0).toFixed(0)} Mo)`;
+      };
+    }
+
+    loadPresets();
+    connectTelemetry();
+  </script>
+</body>
+</html>

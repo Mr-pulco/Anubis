@@ -1,0 +1,474 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+
+	"anubis/internal/balance"
+	"anubis/internal/embaumement"
+	"anubis/internal/engine"
+	"anubis/internal/passeur"
+	"anubis/internal/presets"
+	"anubis/internal/reclaimer"
+	"anubis/internal/telemetry"
+	"anubis/ui"
+)
+
+// Server est la couche 1 : API HTTP OpenAI-compat, presets, preheat, télémétrie SSE et UI embarquée.
+type Server struct {
+	compactor   *balance.Compactor
+	tokenizer   *balance.Tokenizer
+	kvStore     *embaumement.Store
+	passeur     *passeur.Passeur
+	presets     *presets.Manager
+	reclaimer   *reclaimer.Reclaimer
+	telemetry   *telemetry.Collector
+	flags       engine.FeatureFlags
+	modelName   string
+	mux         *http.ServeMux
+}
+
+func New(
+	compactor *balance.Compactor,
+	tok *balance.Tokenizer,
+	kvStore *embaumement.Store,
+	pas *passeur.Passeur,
+	pm *presets.Manager,
+	rec *reclaimer.Reclaimer,
+	tel *telemetry.Collector,
+	flags engine.FeatureFlags,
+	modelName string,
+) *Server {
+	if modelName == "" {
+		modelName = "anubis-hybrid-moe"
+	}
+	s := &Server{
+		compactor: compactor,
+		tokenizer: tok,
+		kvStore:   kvStore,
+		passeur:   pas,
+		presets:   pm,
+		reclaimer: rec,
+		telemetry: tel,
+		flags:     flags,
+		modelName: modelName,
+		mux:       http.NewServeMux(),
+	}
+	s.routes()
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /v1/models", s.handleModels)
+	s.mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
+	s.mux.HandleFunc("GET /v1/presets", s.handleListPresets)
+	s.mux.HandleFunc("POST /v1/presets/activate", s.handleActivatePreset)
+	s.mux.HandleFunc("POST /v1/experts/preheat", s.handlePreheat)
+	s.mux.HandleFunc("GET /v1/telemetry/stream", s.handleTelemetrySSE)
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /ui", s.handleUI)
+	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/ui", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"model":      s.modelName,
+		"native_dll": s.passeur.UsingNativeDLL(),
+		"preset":     s.presets.Active().ID,
+	})
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"object": "list",
+		"data": []map[string]any{
+			{
+				"id":       s.modelName,
+				"object":   "model",
+				"owned_by": "anubis",
+			},
+		},
+	})
+}
+
+type chatCompletionReq struct {
+	Model       string            `json:"model"`
+	Messages    []balance.Message `json:"messages"`
+	Stream      bool              `json:"stream"`
+	MaxTokens   int               `json:"max_tokens"`
+	Temperature *float32          `json:"temperature"`
+	PresetID    string            `json:"preset_id,omitempty"`
+}
+
+func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	var req chatCompletionReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
+		return
+	}
+	if len(req.Messages) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "messages vide"})
+		return
+	}
+
+	preset := s.presets.Active()
+	if req.PresetID != "" && s.flags.EnablePresets {
+		if p, err := s.presets.SetActive(req.PresetID); err == nil {
+			preset = p
+		}
+	}
+	if req.Temperature != nil {
+		preset.Sampling.Temperature = *req.Temperature
+	}
+
+	// Injection du system prompt du profil si absent
+	msgs := req.Messages
+	if preset.SystemPrompt != "" && (len(msgs) == 0 || msgs[0].Role != "system") {
+		msgs = append([]balance.Message{{Role: "system", Content: preset.SystemPrompt}}, msgs...)
+	}
+
+	// La Balance : en mode MVP pur sans compaction si MVPMode && court, sinon pipeline BM25
+	var promptTokens []int32
+	var compactMs float64
+	if s.flags.MVPMode && len(msgs) <= 2 {
+		for _, m := range msgs {
+			promptTokens = append(promptTokens, s.tokenizer.Encode(m.Content)...)
+		}
+	} else {
+		comp := s.compactor.Compact(msgs, preset.Compactor)
+		promptTokens = comp.FlatTokens
+		compactMs = comp.DurationMs
+	}
+
+	lastUserText := msgs[len(msgs)-1].Content
+	s.telemetry.SetActive(true)
+	defer s.telemetry.SetActive(false)
+
+	id := fmt.Sprintf("chatcmpl-anubis-%d", time.Now().UnixNano())
+	created := time.Now().Unix()
+
+	if req.Stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming SSE non supporté"})
+			return
+		}
+
+		res, err := s.passeur.GenerateStream(r.Context(), promptTokens, lastUserText, preset, req.MaxTokens, func(piece string) error {
+			chunk := map[string]any{
+				"id":      id,
+				"object":  "chat.completion.chunk",
+				"created": created,
+				"model":   s.modelName,
+				"choices": []map[string]any{
+					{
+						"index": 0,
+						"delta": map[string]string{"content": piece},
+					},
+				},
+			}
+			b, _ := json.Marshal(chunk)
+			_, wErr := fmt.Fprintf(w, "data: %s\n\n", b)
+			if wErr != nil {
+				return wErr
+			}
+			flusher.Flush()
+			return nil
+		})
+		if err != nil && r.Context().Err() == nil {
+			_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
+			flusher.Flush()
+			return
+		}
+
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		flusher.Flush()
+
+		s.recordMetricsAfterGen(res, compactMs, preset)
+		// Indexation asynchrone du tour en tâche de fond (Section 4.5)
+		s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
+		return
+	}
+
+	// Mode non-streaming
+	res, err := s.passeur.GenerateStream(r.Context(), promptTokens, lastUserText, preset, req.MaxTokens, nil)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.recordMetricsAfterGen(res, compactMs, preset)
+	s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":      id,
+		"object":  "chat.completion",
+		"created": created,
+		"model":   s.modelName,
+		"choices": []map[string]any{
+			{
+				"index": 0,
+				"message": map[string]string{
+					"role":    "assistant",
+					"content": res.Text,
+				},
+				"finish_reason": "stop",
+			},
+		},
+		"usage": map[string]int{
+			"prompt_tokens":     res.PromptTokens,
+			"completion_tokens": res.OutputTokens,
+			"total_tokens":      res.PromptTokens + res.OutputTokens,
+		},
+		"anubis_metrics": map[string]any{
+			"ttft_ms":          res.TTFTMs,
+			"decode_tok_per_s": res.DecodeTokPerS,
+			"compact_ms":       compactMs,
+		},
+	})
+}
+
+func (s *Server) recordMetricsAfterGen(res passeur.GenerateResult, compactMs float64, preset engine.CalibrationPreset) {
+	st := s.passeur.Stats()
+	totalExp := st.HotExpertHits + st.ColdExpertCPURuns
+	hitRatio := 0.0
+	if totalExp > 0 {
+		hitRatio = float64(st.HotExpertHits) / float64(totalExp)
+	}
+	s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+		ts.ActivePreset = preset.ID
+		ts.PowerProfile = preset.Thermal.PowerProfile
+		ts.CompactDurationMs = compactMs
+		ts.TTFTMs = res.TTFTMs
+		ts.DecodeTokPerS = res.DecodeTokPerS
+		ts.DMABubbleMs = st.LastDMABubbleMs
+		ts.HotExpertHitRatio = hitRatio
+		ts.HotExpertsCount = st.HotExpertsCount
+		ts.PinnedExpertsCount = st.PinnedExpertsCount
+		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		ts.VRAMBudgetMB = preset.ExpertVRAMBudgetMB
+		ts.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
+		ts.SpeculativeAcceptRate = s.passeur.SpeculativeAcceptRate()
+		ts.MarkovPrefetchHitRatio = s.passeur.MarkovHitRatio()
+		ts.CoWForkCount = s.kvStore.ForkCount()
+		ts.CUDAActive = st.CUDAActive != 0
+		ts.AVX2Active = st.AVX2Active != 0
+	})
+}
+
+func (s *Server) handleListPresets(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":  s.presets.Active().ID,
+		"presets": s.presets.List(),
+	})
+}
+
+func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
+	t0 := time.Now()
+	var body struct {
+		PresetID string `json:"preset_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.PresetID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset_id requis"})
+		return
+	}
+
+	p, err := s.presets.SetActive(body.PresetID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+
+	// 1. Rechargement / création du snapshot KV/GDN (L'Embaumement)
+	sysToks := s.tokenizer.Encode(p.SystemPrompt)
+	_, kvHit, kvDur, _ := s.kvStore.LoadOrCreate(p.ID, p.SystemPrompt, uint32(len(sysToks)))
+
+	// 2. Arbitrage VRAM & Préchauffage déterministe des experts MoE
+	_ = s.passeur.SetVRAMBudget(p.ExpertVRAMBudgetMB)
+	promoted, preheatDur, _ := s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
+
+	// 3. Mise à jour limites thermiques
+	s.telemetry.SetThermalLimits(p.Thermal.MaxGPUTempC, p.Thermal.MaxCPUTempC)
+
+	switchMs := float64(time.Since(t0).Microseconds()) / 1000.0
+	st := s.passeur.Stats()
+	s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+		ts.ActivePreset = p.ID
+		ts.PowerProfile = p.Thermal.PowerProfile
+		ts.PresetSwitchMs = switchMs
+		ts.PreheatCycleMs = float64(preheatDur.Microseconds()) / 1000.0
+		ts.HotExpertsCount = st.HotExpertsCount
+		ts.PinnedExpertsCount = st.PinnedExpertsCount
+		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		ts.VRAMBudgetMB = p.ExpertVRAMBudgetMB
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"preset":           p.ID,
+		"promoted_experts": promoted,
+		"kv_cache_hit":     kvHit,
+		"kv_load_ms":       float64(kvDur.Microseconds()) / 1000.0,
+		"preheat_ms":       float64(preheatDur.Microseconds()) / 1000.0,
+		"switch_ms":        switchMs,
+		"power_profile":    p.Thermal.PowerProfile,
+	})
+}
+
+func (s *Server) handlePreheat(w http.ResponseWriter, r *http.Request) {
+	var payload engine.PreheatPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+
+	var experts []uint32
+	resolved := payload.Profile
+
+	switch payload.Mode {
+	case "free_text":
+		experts, resolved = s.presets.ResolveFreeTextExperts(payload.Text)
+	default:
+		if p, ok := s.presets.Get(payload.Profile); ok {
+			experts = p.PinnedExperts
+			if payload.VRAMBudgetMB == 0 {
+				payload.VRAMBudgetMB = p.ExpertVRAMBudgetMB
+			}
+		} else {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "profil inconnu: " + payload.Profile})
+			return
+		}
+	}
+
+	promoted, dur, err := s.passeur.Preheat(experts, payload.VRAMBudgetMB)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "promoted_experts": promoted})
+		return
+	}
+
+	durMs := float64(dur.Microseconds()) / 1000.0
+	st := s.passeur.Stats()
+	s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+		ts.PreheatCycleMs = durMs
+		ts.HotExpertsCount = st.HotExpertsCount
+		ts.PinnedExpertsCount = st.PinnedExpertsCount
+		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		ts.VRAMBudgetMB = payload.VRAMBudgetMB
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":             payload.Mode,
+		"resolved_profile": resolved,
+		"promoted_experts": promoted,
+		"duration_ms":      durMs,
+	})
+}
+
+// handleTelemetrySSE diffuse la télémétrie en SSE : 1 Hz en activité, 0.2 Hz au repos (Section 13.2).
+func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "SSE non supporté"})
+		return
+	}
+
+	send := func() bool {
+		snap := s.telemetry.Snapshot()
+		if s.reclaimer != nil {
+			rep := s.reclaimer.LastReport()
+			snap.RAMReclaimedMB = rep.ReclaimedMB
+			snap.ReclaimerStatus = rep.Status
+		}
+		b, _ := json.Marshal(snap)
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	if !send() {
+		return
+	}
+
+	for {
+		interval := 5 * time.Second // 0.2 Hz au repos
+		if s.telemetry.IsActive() {
+			interval = 1 * time.Second // 1 Hz en activité
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(interval):
+			if !send() {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = w.Write([]byte(s.telemetry.PrometheusFormat()))
+}
+
+func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
+	if !s.flags.EnableUI {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "UI désactivée (activer avec --enable-ui)"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(ui.IndexHTML)
+}
+
+// ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.
+func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+	httpSrv := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return httpSrv.Shutdown(shutCtx)
+	case err := <-errCh:
+		return err
+	}
+}

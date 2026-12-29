@@ -1,0 +1,264 @@
+package presets
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"anubis/internal/engine"
+)
+
+// encodeExpert encode une paire (layer, expert) en uint32 (layer<<16 | expert).
+func encodeExpert(layer, expert uint32) uint32 {
+	return (layer << 16) | (expert & 0xFFFF)
+}
+
+func buildExpertRange(layers, expertsPerLayer uint32, offset uint32, count int) []uint32 {
+	out := make([]uint32, 0, count)
+	for i := 0; i < count; i++ {
+		l := uint32(i) % layers
+		e := (offset + uint32(i/int(layers))) % expertsPerLayer
+		out = append(out, encodeExpert(l, e))
+	}
+	return out
+}
+
+// Manager gère le catalogue des CalibrationPreset et la bascule atomique (Section 6).
+type Manager struct {
+	mu      sync.RWMutex
+	presets map[string]engine.CalibrationPreset
+	active  string
+}
+
+func NewManager() *Manager {
+	m := &Manager{
+		presets: make(map[string]engine.CalibrationPreset),
+	}
+	for _, p := range DefaultPresets() {
+		m.presets[p.ID] = p
+	}
+	m.active = "code_go"
+	return m
+}
+
+// DefaultPresets retourne les profils calibrés prêts à l'emploi pour RTX 3050 (4 Go) + Ryzen 9.
+func DefaultPresets() []engine.CalibrationPreset {
+	return []engine.CalibrationPreset{
+		{
+			ID:                 "code_go",
+			Name:               "Code Go / Systèmes",
+			Description:        "Optimisé Go, C/CUDA, PowerShell bas-niveau. Basse température, experts code préchauffés.",
+			SystemPrompt:       "Tu es un architecte systèmes distribués et développeur Go/C bas-niveau. Réponds de façon directe, rigoureuse et compilable.",
+			PreheatProfile:     "code_go",
+			PinnedExperts:      buildExpertRange(40, 8, 0, 96),
+			ActiveExpertsTopK:  2,
+			MaxKVContextTokens: 16384,
+			ExpertVRAMBudgetMB: 1400,
+			Sampling: engine.SamplingConfig{
+				Temperature:   0.15,
+				TopP:          0.90,
+				TopK:          40,
+				RepeatPenalty: 1.08,
+			},
+			ToolsAndGrammar: engine.ToolsAndGrammarConfig{
+				AllowedTools: []string{"read_file", "run_tests", "grep"},
+			},
+			Thinking: engine.ThinkingPolicy{
+				ThinkingBudgetTokens: 1024,
+				MaxOutputTokens:      4096,
+			},
+			Compactor: engine.CompactorPolicy{
+				MaxContextTokens: 16384,
+				RecentTurnsKeep:  6,
+				ProtectedRegexes: []string{`func\s+\w+`, `type\s+\w+\s+struct`, `error`, `panic`},
+				EnableDoublePass: true,
+				RAGPartitionID:   "code_go",
+				BM25K1:           1.5,
+				BM25B:            0.75,
+				ChunkSizeTokens:  512,
+			},
+			RouterHints: []string{"go ", "golang", "struct", "cuda", "ffi", "syscall"},
+			Thermal: engine.ThermalPolicy{
+				PowerProfile:       "balanced",
+				MaxCPUThreads:      12,
+				MaxGPUTempC:        85,
+				MaxCPUTempC:        92,
+				PrefetchThrottleMs: 10,
+			},
+		},
+		{
+			ID:                 "cyber_audit",
+			Name:               "Audit Sécu & Réseau",
+			Description:        "Analyse forensique, durcissement Linux/Windows, pare-feu, protocole réseau.",
+			SystemPrompt:       "Tu es un ingénieur sécurité défensive et forensic. Cite des faits techniques vérifiables, commandes exactes et risques concrets.",
+			PreheatProfile:     "cyber_audit",
+			PinnedExperts:      buildExpertRange(40, 8, 2, 96),
+			ActiveExpertsTopK:  2,
+			MaxKVContextTokens: 16384,
+			ExpertVRAMBudgetMB: 1350,
+			Sampling: engine.SamplingConfig{
+				Temperature:   0.20,
+				TopP:          0.92,
+				TopK:          40,
+				RepeatPenalty: 1.10,
+			},
+			ToolsAndGrammar: engine.ToolsAndGrammarConfig{
+				AllowedTools: []string{"inspect_logs", "packet_decode"},
+			},
+			Thinking: engine.ThinkingPolicy{
+				ThinkingBudgetTokens: 2048,
+				MaxOutputTokens:      4096,
+			},
+			Compactor: engine.CompactorPolicy{
+				MaxContextTokens: 16384,
+				RecentTurnsKeep:  5,
+				ProtectedRegexes: []string{`CVE-\d{4}-\d+`, `\b\d{1,3}(\.\d{1,3}){3}\b`, `0x[0-9a-fA-F]+`},
+				EnableDoublePass: true,
+				RAGPartitionID:   "cyber_audit",
+				BM25K1:           1.6,
+				BM25B:            0.75,
+				ChunkSizeTokens:  512,
+			},
+			RouterHints: []string{"cve-", "iptables", "nftables", "ssh", "forensic", "wireshark"},
+			Thermal: engine.ThermalPolicy{
+				PowerProfile:       "balanced",
+				MaxCPUThreads:      12,
+				MaxGPUTempC:        85,
+				MaxCPUTempC:        92,
+				PrefetchThrottleMs: 10,
+			},
+		},
+		{
+			ID:                 "deep_reason",
+			Name:               "Raisonnement Profond (Turbo)",
+			Description:        "Top-K étendu, budget de réflexion élevé, mode Turbo thermique.",
+			SystemPrompt:       "Décompose le problème en contraintes physiques, mathématiques et architecturales avant de conclure.",
+			PreheatProfile:     "deep_reason",
+			PinnedExperts:      buildExpertRange(40, 8, 4, 120),
+			ActiveExpertsTopK:  3,
+			MaxKVContextTokens: 12288,
+			ExpertVRAMBudgetMB: 1600,
+			Sampling: engine.SamplingConfig{
+				Temperature:   0.35,
+				TopP:          0.95,
+				TopK:          50,
+				RepeatPenalty: 1.05,
+			},
+			Thinking: engine.ThinkingPolicy{
+				ThinkingBudgetTokens: 4096,
+				MaxOutputTokens:      6144,
+			},
+			Compactor: engine.CompactorPolicy{
+				MaxContextTokens: 12288,
+				RecentTurnsKeep:  4,
+				EnableDoublePass: true,
+				RAGPartitionID:   "deep_reason",
+				BM25K1:           1.5,
+				BM25B:            0.75,
+				ChunkSizeTokens:  512,
+			},
+			RouterHints: []string{"démontre", "preuve", "complexité", "architecture"},
+			Thermal: engine.ThermalPolicy{
+				PowerProfile:       "turbo",
+				MaxCPUThreads:      16,
+				MaxGPUTempC:        87,
+				MaxCPUTempC:        94,
+				PrefetchThrottleMs: 0,
+			},
+		},
+		{
+			ID:                 "silent_draft",
+			Name:               "Rédaction / Silencieux",
+			Description:        "Faible bruit ventilateur, threads CPU bornés, fenêtre KV large.",
+			SystemPrompt:       "Rédige en français clair, concis, précis et sans remplissage.",
+			PreheatProfile:     "silent_draft",
+			PinnedExperts:      buildExpertRange(40, 8, 6, 64),
+			ActiveExpertsTopK:  2,
+			MaxKVContextTokens: 20480,
+			ExpertVRAMBudgetMB: 1000,
+			Sampling: engine.SamplingConfig{
+				Temperature:   0.65,
+				TopP:          0.95,
+				TopK:          60,
+				RepeatPenalty: 1.12,
+			},
+			Thinking: engine.ThinkingPolicy{
+				ThinkingBudgetTokens: 512,
+				MaxOutputTokens:      2048,
+			},
+			Compactor: engine.CompactorPolicy{
+				MaxContextTokens: 20480,
+				RecentTurnsKeep:  6,
+				EnableDoublePass: false,
+				RAGPartitionID:   "redaction_fr",
+				BM25K1:           1.4,
+				BM25B:            0.75,
+				ChunkSizeTokens:  512,
+			},
+			RouterHints: []string{"rédige", "résume", "synthèse", "rapport"},
+			Thermal: engine.ThermalPolicy{
+				PowerProfile:       "silent",
+				MaxCPUThreads:      6,
+				MaxGPUTempC:        78,
+				MaxCPUTempC:        82,
+				PrefetchThrottleMs: 35,
+			},
+		},
+	}
+}
+
+func (m *Manager) List() []engine.CalibrationPreset {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]engine.CalibrationPreset, 0, len(m.presets))
+	for _, p := range m.presets {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (m *Manager) Get(id string) (engine.CalibrationPreset, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.presets[id]
+	return p, ok
+}
+
+func (m *Manager) Active() engine.CalibrationPreset {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.presets[m.active]
+}
+
+func (m *Manager) SetActive(id string) (engine.CalibrationPreset, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.presets[id]
+	if !ok {
+		return engine.CalibrationPreset{}, fmt.Errorf("presets: profil %q introuvable", id)
+	}
+	m.active = id
+	return p, nil
+}
+
+// ResolveFreeTextExperts détermine une liste d'experts MoE à préchauffer à partir d'un texte libre
+// (utilisé par POST /v1/experts/preheat en mode free_text).
+func (m *Manager) ResolveFreeTextExperts(text string) ([]uint32, string) {
+	lower := strings.ToLower(text)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	for _, p := range m.presets {
+		for _, hint := range p.RouterHints {
+			if strings.Contains(lower, hint) {
+				return p.PinnedExperts, p.ID
+			}
+		}
+	}
+	// Hachage léger vers un sous-ensemble d'experts si aucun hint ne correspond
+	var sum uint32
+	for i := 0; i < len(lower); i++ {
+		sum = sum*31 + uint32(lower[i])
+	}
+	return buildExpertRange(40, 8, sum%8, 64), "free_text_dynamic"
+}

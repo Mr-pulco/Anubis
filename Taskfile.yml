@@ -1,0 +1,32 @@
+version: '3'
+
+tasks:
+  build-native:
+    desc: Compile le cœur C/AVX2 + Driver CUDA (nvcuda.dll) + Pont llama.dll en anubis_core.dll
+    cmds:
+      - gcc -O3 -mavx2 -mfma -shared -DANUBIS_BUILD_DLL native/src/anubis_core.c native/src/anubis_cuda_driver.c native/src/anubis_llama_bridge.c -o anubis_core.dll
+
+  build-cuda-kernels:
+    desc: Compile les kernels CUDA Ampere sm_86 (optionnel, requiert nvcc + cl.exe MSVC)
+    cmds:
+      - nvcc -O3 -arch=sm_86 -shared -DANUBIS_BUILD_DLL native/src/anubis_cuda.cu -o anubis_cuda.dll
+
+  build-go:
+    desc: Compile le binaire unique Go (anubis.exe)
+    cmds:
+      - go build -trimpath -ldflags="-s -w" -o anubis.exe ./cmd/anubis
+
+  build:
+    desc: Build complet anubis_core.dll + anubis.exe
+    deps: [build-native, build-go]
+
+  test:
+    desc: Exécute tous les tests Go
+    cmds:
+      - go test -v ./...
+
+  bench:
+    desc: Lance la suite standard de non-régression (10 prompts) avec Driver CUDA actif
+    deps: [build]
+    cmds:
+      - ./anubis.exe bench --suite standard

@@ -1,0 +1,22 @@
+# Binaires et DLLs compilés ou téléchargés (llama.cpp / CUDA / Go)
+*.exe
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+*.o
+*.obj
+
+# Modèles, archives ANUBIS01 et snapshots KV/GDN
+*.gguf
+*.anubis
+*.anubis01
+*.kvbin
+.anubis_data/
+_dl_tmp/
+build/
+
+# Environnement local
+.env
+*.log
