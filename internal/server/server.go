@@ -487,17 +487,26 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 	// 1. Rechargement / création du snapshot KV/GDN (L'Embaumement)
 	sysToks := s.tokenizer.Encode(p.SystemPrompt)
 	_, kvHit, kvDur, _ := s.kvStore.LoadOrCreate(p.ID, p.SystemPrompt, uint32(len(sysToks)))
+	if s.passeur.UsingLlamaBackend() {
+		llamaKVPath := s.kvStore.SnapshotPath(p.ID) + ".llama"
+		if err := s.passeur.LoadKVSnapshot(llamaKVPath); err == nil {
+			kvHit = true
+		}
+	}
 
-	// 2. Arbitrage VRAM, Threads CPU réels & Préchauffage déterministe des experts MoE
+	// 2. Arbitrage VRAM, Threads CPU, LoRA, Grammaire GBNF & Préchauffage déterministe
 	_ = s.passeur.SetVRAMBudget(p.ExpertVRAMBudgetMB)
 	threads := uint32(p.Thermal.MaxCPUThreads)
 	if threads == 0 {
 		threads = 7
 	}
 	s.passeur.SetThreads(threads, 8)
+	_ = s.passeur.SetLoRA(p.Adapters.LoRAPath, p.Adapters.LoRAScale)
+	gbnfStr, _ := presets.LoadGrammar(p.ToolsAndGrammar)
+	_ = s.passeur.SetGrammar(gbnfStr)
 	promoted, preheatDur, _ := s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
-	log.Printf("[Preset] Activé '%s' (power=%s, threads=%d, temp=%.2f, max_tokens=%d, experts=%d, switch=%.1fms)",
-		p.ID, p.Thermal.PowerProfile, threads, p.Sampling.Temperature, p.Thinking.MaxOutputTokens, promoted, float64(time.Since(t0).Microseconds())/1000.0)
+	log.Printf("[Preset] Activé '%s' (power=%s, threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d, experts=%d, switch=%.1fms)",
+		p.ID, p.Thermal.PowerProfile, threads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens, promoted, float64(time.Since(t0).Microseconds())/1000.0)
 
 	// 3. Mise à jour limites thermiques
 	s.telemetry.SetThermalLimits(p.Thermal.MaxGPUTempC, p.Thermal.MaxCPUTempC)

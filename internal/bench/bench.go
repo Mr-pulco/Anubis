@@ -3,6 +3,7 @@ package bench
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"anubis/internal/balance"
@@ -21,14 +22,15 @@ type PromptCase struct {
 
 // SuiteResult synthétise l'exécution complète de la suite de bench.
 type SuiteResult struct {
-	SuiteName          string
-	CasesRun           int
-	AvgTTFTMs          float64
-	AvgTokPerS         float64
-	AvgCompactMs       float64
-	PeakVRAMMB         float64
-	SpecAcceptRate     float64
-	TotalDuration      time.Duration
+	SuiteName      string
+	CasesRun       int
+	AvgTTFTMs      float64
+	AvgTokPerS     float64
+	AvgCompactMs   float64
+	PeakVRAMMB     float64
+	Perplexity     float64
+	SpecAcceptRate float64
+	TotalDuration  time.Duration
 }
 
 // StandardSuite retourne les 10 prompts étalons spécifiés en Section 13.4.
@@ -87,6 +89,8 @@ func RunStandard(ctx context.Context, comp *balance.Compactor, pas *passeur.Pass
 	}
 
 	n := float64(len(cases))
+	stFinal := pas.Stats()
+	ppl := math.Exp(stFinal.AvgNLL)
 	return SuiteResult{
 		SuiteName:      "standard",
 		CasesRun:       len(cases),
@@ -94,6 +98,7 @@ func RunStandard(ctx context.Context, comp *balance.Compactor, pas *passeur.Pass
 		AvgTokPerS:     sumTokS / n,
 		AvgCompactMs:   sumCompact / n,
 		PeakVRAMMB:     peakVRAM,
+		Perplexity:     ppl,
 		SpecAcceptRate: pas.SpeculativeAcceptRate(),
 		TotalDuration:  time.Since(t0),
 	}, nil
@@ -107,10 +112,11 @@ func FormatReport(r SuiteResult, flags engine.FeatureFlags) string {
 			"  Débit décodage    : %.1f tok/s\n"+
 			"  Compaction BM25   : %.3f ms\n"+
 			"  Pic VRAM experts  : %.1f Mo\n"+
+			"  Perplexité (PPL)  : %.2f\n"+
 			"  Speculative rate  : %.1f%% (prompt_lookup=%v)\n"+
 			"  Durée totale      : %s\n",
 		r.SuiteName, r.CasesRun,
-		r.AvgTTFTMs, r.AvgTokPerS, r.AvgCompactMs, r.PeakVRAMMB,
+		r.AvgTTFTMs, r.AvgTokPerS, r.AvgCompactMs, r.PeakVRAMMB, r.Perplexity,
 		r.SpecAcceptRate*100, flags.ExpPromptLookup,
 		r.TotalDuration.Round(time.Millisecond),
 	)

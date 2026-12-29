@@ -58,6 +58,7 @@ type CoreStats struct {
 	AVX2Active         int32
 	LlamaActive        int32
 	Reserved           int32
+	AvgNLL             float64
 }
 
 // NativeBridge encapsule le chargement dynamique de anubis_core.dll via syscall.NewLazyDLL.
@@ -359,7 +360,7 @@ func (b *NativeBridge) DecodeStep(inputToken int32, topK, threads uint32, temp, 
 	return outToken, nil
 }
 
-func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]int32, error) {
+func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp, topP, repeatPenalty float32) ([]int32, error) {
 	if len(inputTokens) == 0 {
 		return nil, nil
 	}
@@ -370,6 +371,8 @@ func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]i
 	out := make([]int32, outCap)
 	var accepted uint32
 	tempMilli := uint32(temp * 1000.0)
+	topPMilli := uint32(topP * 1000.0)
+	repMilli := uint32(repeatPenalty * 1000.0)
 
 	var pinner runtime.Pinner
 	pinner.Pin(&inputTokens[0])
@@ -380,6 +383,8 @@ func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]i
 		uintptr(unsafe.Pointer(&inputTokens[0])),
 		uintptr(len(inputTokens)),
 		uintptr(tempMilli),
+		uintptr(topPMilli),
+		uintptr(repMilli),
 		uintptr(unsafe.Pointer(&out[0])),
 		uintptr(unsafe.Pointer(&accepted)),
 	)

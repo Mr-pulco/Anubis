@@ -360,6 +360,30 @@ func (p *Passeur) LoadKVSnapshot(path string) error {
 	return err
 }
 
+// SetLoRA charge ou retire un adaptateur LoRA à la volée sur le contexte actif.
+func (p *Passeur) SetLoRA(loraPath string, scale float32) error {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return nil
+	}
+	var err error
+	p.onCUDAThread(func() {
+		err = p.bridge.SetLoRA(loraPath, scale)
+	})
+	return err
+}
+
+// SetGrammar applique ou retire une contrainte de grammaire GBNF sur le sampler.
+func (p *Passeur) SetGrammar(grammarStr string) error {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return nil
+	}
+	var err error
+	p.onCUDAThread(func() {
+		err = p.bridge.SetGrammar(grammarStr)
+	})
+	return err
+}
+
 // EnforceThermalPolicy implémente la gouvernance thermique automatique (Section 13.1) :
 // abaisse les threads CPU dès GPU >= 84°C ou CPU >= 92°C, et restaure avec hystérésis (GPU <= 79°C et CPU <= 86°C).
 func (p *Passeur) EnforceThermalPolicy(gpuTempC, cpuTempC float64) bool {
@@ -704,7 +728,7 @@ func (p *Passeur) generateWithLlamaOnThread(
 			}
 		}
 
-		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature)
+		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature, preset.Sampling.TopP, preset.Sampling.RepeatPenalty)
 		if err != nil {
 			p.mu.Lock()
 			p.kvTokens = nil

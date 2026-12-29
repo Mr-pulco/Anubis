@@ -41,8 +41,10 @@ extern int  anubis_llama_set_lora(const char* lora_path, uint32_t scale_milli);
 extern int  anubis_llama_set_grammar(const char* grammar_str);
 extern int  anubis_llama_prefill(const int32_t* tokens, uint32_t count);
 extern int  anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token);
-extern int  anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count, float temperature,
+extern int  anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
+                                            float temperature, float top_p, float repeat_penalty,
                                             int32_t* out_tokens, uint32_t* out_accepted);
+extern double anubis_llama_avg_nll(void);
 extern int  anubis_llama_state_save(const char* path);
 extern int  anubis_llama_state_load(const char* path);
 
@@ -556,12 +558,16 @@ ANUBIS_API int32_t anubis_decode_step(int32_t input_token, uint32_t active_top_k
 }
 
 ANUBIS_API int32_t anubis_decode_speculative(const int32_t* input_tokens, uint32_t count,
-                                             uint32_t temperature_milli, int32_t* out_tokens, uint32_t* out_accepted) {
+                                             uint32_t temperature_milli, uint32_t top_p_milli,
+                                             uint32_t repeat_penalty_milli,
+                                             int32_t* out_tokens, uint32_t* out_accepted) {
     if (!g_state.initialized) return ANUBIS_ERR_NOT_INIT;
     if (!anubis_llama_is_active()) return ANUBIS_ERR_NO_BACKEND;
     double t0 = now_ms();
     float temp = (float)temperature_milli / 1000.0f;
-    int rc = anubis_llama_decode_speculative(input_tokens, count, temp, out_tokens, out_accepted);
+    float top_p = (float)top_p_milli / 1000.0f;
+    float rep = (float)repeat_penalty_milli / 1000.0f;
+    int rc = anubis_llama_decode_speculative(input_tokens, count, temp, top_p, rep, out_tokens, out_accepted);
     if (rc == ANUBIS_OK && out_accepted) {
         g_state.step_counter += *out_accepted;
         g_state.stats.total_tokens_decoded += *out_accepted;
@@ -577,6 +583,7 @@ ANUBIS_API int32_t anubis_get_stats(AnubisCoreStats* out_stats) {
         anubis_cudrv_mem_info(&g_state.stats.cuda_vram_free_bytes, &g_state.stats.cuda_vram_total_bytes);
     }
     g_state.stats.llama_active = anubis_llama_is_active();
+    g_state.stats.avg_nll = g_state.stats.llama_active ? anubis_llama_avg_nll() : 0.25;
     *out_stats = g_state.stats;
     return ANUBIS_OK;
 }

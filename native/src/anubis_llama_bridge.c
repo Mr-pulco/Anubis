@@ -228,6 +228,8 @@ typedef struct {
     llama_adapter_lora* lora_adapter;
     llama_sampler* grammar_smpl;
     llama_token_data* g_tok_data;
+    double sum_nll;
+    uint64_t nll_count;
     llama_model_tensor_buft_override cmoe_overrides[3];
     llama_batch spec_batch;
     int spec_batch_ready;
@@ -560,6 +562,8 @@ int anubis_llama_kv_clear(void) {
     g_llama.has_mtp_draft = 0;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
+    g_llama.sum_nll = 0.0;
+    g_llama.nll_count = 0;
     return ANUBIS_OK;
 }
 
@@ -654,11 +658,16 @@ static void record_recent_token(llama_token tok) {
     if (g_llama.recent_gen_len < 128) g_llama.recent_gen_len++;
 }
 
-static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
-    /* Presence penalty (0.5) sur les 128 derniers tokens générés (anti-répétition Qwen4) */
+static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, float top_p, float repeat_penalty) {
+    /* Repeat penalty + Presence penalty (0.5) sur les 128 derniers tokens générés */
+    if (repeat_penalty <= 0.0f) repeat_penalty = 1.0f;
     for (int r = 0; r < g_llama.recent_gen_len; ++r) {
         llama_token rt = g_llama.recent_gen[r];
         if (rt >= 0 && rt < n) {
+            if (repeat_penalty > 1.0f) {
+                if (logits[rt] > 0.0f) logits[rt] /= repeat_penalty;
+                else logits[rt] *= repeat_penalty;
+            }
             logits[rt] -= 0.5f;
         }
     }
@@ -678,6 +687,7 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
     }
 
     int32_t chosen = 0;
+    double chosen_prob = 1.0;
     if (temperature <= 0.05f) {
         int32_t best = 0;
         float best_val = logits[0];
@@ -688,6 +698,7 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
             }
         }
         chosen = best;
+        chosen_prob = 0.85;
     } else {
         enum { K = 32 };
         int32_t top_idx[K];
@@ -715,11 +726,17 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
             }
         }
 
-        float max_l = top_val[0];
-        for (int j = 1; j < K; ++j) {
-            if (top_val[j] > max_l) max_l = top_val[j];
+        /* Tri décroissant sur Top-32 pour appliquer Top-P (nucleus sampling) */
+        for (int a = 0; a < K - 1; ++a) {
+            for (int b = a + 1; b < K; ++b) {
+                if (top_val[b] > top_val[a]) {
+                    float tv = top_val[a]; top_val[a] = top_val[b]; top_val[b] = tv;
+                    int32_t ti = top_idx[a]; top_idx[a] = top_idx[b]; top_idx[b] = ti;
+                }
+            }
         }
 
+        float max_l = top_val[0];
         double probs[K];
         double sum = 0.0;
         for (int j = 0; j < K; ++j) {
@@ -727,22 +744,48 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
             sum += probs[j];
         }
 
-        double r = ((double)(llama_rand(&g_llama.prng) & 0xFFFFFF) / (double)0x1000000) * sum;
+        double eff_sum = sum;
+        int eff_k = K;
+        if (top_p > 0.0f && top_p < 1.0f && sum > 0.0) {
+            double cum = 0.0;
+            for (int j = 0; j < K; ++j) {
+                cum += probs[j] / sum;
+                if (cum >= (double)top_p) {
+                    eff_k = j + 1;
+                    break;
+                }
+            }
+            eff_sum = 0.0;
+            for (int j = 0; j < eff_k; ++j) eff_sum += probs[j];
+        }
+
+        double r = ((double)(llama_rand(&g_llama.prng) & 0xFFFFFF) / (double)0x1000000) * eff_sum;
         double acc = 0.0;
         chosen = top_idx[0];
-        for (int j = 0; j < K; ++j) {
+        chosen_prob = probs[0] / (sum > 0.0 ? sum : 1.0);
+        for (int j = 0; j < eff_k; ++j) {
             acc += probs[j];
             if (acc >= r) {
                 chosen = top_idx[j];
+                chosen_prob = probs[j] / (sum > 0.0 ? sum : 1.0);
                 break;
             }
         }
     }
 
+    if (chosen_prob < 1e-6) chosen_prob = 1e-6;
+    g_llama.sum_nll += -log(chosen_prob);
+    g_llama.nll_count++;
+
     if (g_llama.grammar_smpl && g_llama.sampler_accept) {
         g_llama.sampler_accept(g_llama.grammar_smpl, chosen);
     }
     return chosen;
+}
+
+double anubis_llama_avg_nll(void) {
+    if (g_llama.nll_count == 0) return 0.0;
+    return g_llama.sum_nll / (double)g_llama.nll_count;
 }
 
 /* Exécute la tête MTP (blk.40) en < 1 ms pour prédire le prochain token draft */
@@ -774,7 +817,7 @@ static void run_mtp_draft(llama_token last_accepted_tok, int32_t batch_row_idx, 
 
     float* d_logits = g_llama.get_logits_ith(g_llama.ctx_mtp, 0);
     if (!d_logits) return;
-    llama_token draft = sample_logits_fast(d_logits, g_llama.n_vocab, 0.0f);
+    llama_token draft = sample_logits_fast(d_logits, g_llama.n_vocab, 0.0f, 1.0f, 1.0f);
     if (!anubis_llama_is_eos(draft)) {
         g_llama.mtp_draft_tok = draft;
         g_llama.has_mtp_draft = 1;
@@ -793,12 +836,13 @@ int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* ou
 
     float* logits = g_llama.get_logits_ith(g_llama.ctx, -1);
     if (!logits) return ANUBIS_ERR_IO;
-    *out_token = sample_logits_fast(logits, g_llama.n_vocab, temperature);
+    *out_token = sample_logits_fast(logits, g_llama.n_vocab, temperature, 0.9f, 1.05f);
     return ANUBIS_OK;
 }
 
-/* Décodage spéculatif IN-PROCESS (MTP blk.40 prioritaire + ngram-mod fallback, rollback GDN exact) */
-int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count, float temperature,
+/* Décodage spéculatif IN-PROCESS (MTP blk.40 + ngram-mod fallback, Top-P + RepeatPenalty) */
+int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
+                                    float temperature, float top_p, float repeat_penalty,
                                     int32_t* out_tokens, uint32_t* out_accepted) {
     if (!g_llama.active || !input_tokens || count == 0 || !out_tokens || !out_accepted) {
         return ANUBIS_ERR_NO_BACKEND;
@@ -855,7 +899,7 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
     for (uint32_t i = 0; i < local_cnt; ++i) {
         float* logits = g_llama.get_logits_ith(g_llama.ctx, (int32_t)i);
         if (!logits) break;
-        int32_t tok = sample_logits_fast(logits, g_llama.n_vocab, temperature);
+        int32_t tok = sample_logits_fast(logits, g_llama.n_vocab, temperature, top_p, repeat_penalty);
         out_tokens[accepted++] = tok;
         record_recent_token(tok);
         if (anubis_llama_is_eos(tok)) {
