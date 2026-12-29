@@ -769,9 +769,11 @@ func (s *Server) handleSTT(w http.ResponseWriter, r *http.Request) {
 	}
 	txt, err := s.sttEngine.Transcribe(r.Context(), body, ext)
 	if err != nil {
+		log.Printf("[STT] erreur (%d octets, %s): %v", len(body), ext, err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	log.Printf("[STT] %d octets (%s) -> %q", len(body), ext, txt)
 	writeJSON(w, http.StatusOK, map[string]string{"text": txt})
 }
 
