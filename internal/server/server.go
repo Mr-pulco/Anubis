@@ -773,7 +773,9 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 
 	recent := s.companion.RecentComments()
 	avoidStr := ""
-	if len(recent) > 0 {
+	if reason == "rebond" && len(recent) > 0 {
+		avoidStr = "\nTu viens juste de dire : \"" + recent[len(recent)-1] + "\". Enchaîne naturellement avec une suite ou une remarque courte et drôle."
+	} else if len(recent) > 0 {
 		avoidStr = "\nNe répète pas ces remarques déjà dites : " + strings.Join(recent, " | ")
 	}
 

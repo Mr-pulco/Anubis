@@ -1,6 +1,7 @@
 package companion
 
 import (
+	"math/rand"
 	"strings"
 	"sync"
 	"time"
@@ -30,55 +31,71 @@ func sanitizeTitle(title string) string {
 	return title
 }
 
-// Tracker décide quand Anubis doit réagir à l'activité PC sans spammer.
+// Tracker décide de façon organique et aléatoire quand Anubis réagit à l'activité PC.
 type Tracker struct {
 	mu            sync.Mutex
+	rng           *rand.Rand
 	lastApp       string
 	lastTitle     string
 	lastCommentAt time.Time
+	nextAllowedAt time.Time
 	lastThermalAt time.Time
+	burstCount    int
 	recent        []string
 }
 
 func NewTracker() *Tracker {
-	return &Tracker{}
+	return &Tracker{
+		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
 }
 
-// ShouldReact évalue si le contexte mérite un commentaire spontané.
+// ShouldReact évalue de façon stochastique si Anubis doit intervenir.
 func (t *Tracker) ShouldReact(app, title string, gpuTemp, cpuTemp float64, force bool) (bool, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	now := time.Now()
-	if !force && !t.lastCommentAt.IsZero() && now.Sub(t.lastCommentAt) < 55*time.Second {
-		return false, "cooldown"
+	thermalCrit := (gpuTemp >= 84 || cpuTemp >= 92) && (t.lastThermalAt.IsZero() || now.Sub(t.lastThermalAt) >= 120*time.Second)
+
+	if !force && !thermalCrit && !t.nextAllowedAt.IsZero() && now.Before(t.nextAllowedAt) {
+		return false, "repos"
 	}
 
 	reason := ""
 	switch {
 	case force:
 		reason = "demande directe"
-	case (gpuTemp >= 82 || cpuTemp >= 90) && (t.lastThermalAt.IsZero() || now.Sub(t.lastThermalAt) >= 90*time.Second):
+	case thermalCrit:
 		reason = "alerte thermique"
 		t.lastThermalAt = now
+	case t.burstCount > 0 && app != "" && !t.lastCommentAt.IsZero() && now.Sub(t.lastCommentAt) < 40*time.Second:
+		reason = "rebond"
 	case app != "" && !strings.EqualFold(app, t.lastApp):
-		reason = "changement d'application"
-	case title != "" && title != t.lastTitle && now.Sub(t.lastCommentAt) >= 75*time.Second:
-		reason = "changement d'activité"
+		if t.lastApp == "" || t.rng.Float64() < 0.72 {
+			reason = "changement d'application"
+		}
+	case title != "" && title != t.lastTitle && now.Sub(t.lastCommentAt) >= 60*time.Second:
+		if t.rng.Float64() < 0.55 {
+			reason = "changement d'activité"
+		}
 	case app != "" && now.Sub(t.lastCommentAt) >= 180*time.Second:
-		reason = "session prolongée"
+		if t.rng.Float64() < 0.45 {
+			reason = "session prolongée"
+		}
 	}
 
 	if reason == "" {
-		return false, "aucun changement"
+		return false, "silencieux"
 	}
 	return true, reason
 }
 
-// Record marque qu'un commentaire vient d'être généré pour éviter les doublons.
+// Record enregistre le commentaire et tire aléatoirement le prochain délai d'attente naturel.
 func (t *Tracker) Record(app, title, comment string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	now := time.Now()
 	t.lastApp = app
 	t.lastTitle = title
@@ -89,6 +106,22 @@ func (t *Tracker) Record(app, title, comment string) {
 			t.recent = t.recent[len(t.recent)-4:]
 		}
 	}
+
+	// Cadence organique : parfois il enchaîne (rebond 14-30s, max 1-2 fois), parfois normal (90-210s), parfois calme (4-7 min).
+	roll := t.rng.Float64()
+	var wait time.Duration
+	switch {
+	case roll < 0.22 && t.burstCount < 2:
+		t.burstCount++
+		wait = time.Duration(14+t.rng.Intn(17)) * time.Second
+	case roll < 0.75:
+		t.burstCount = 0
+		wait = time.Duration(90+t.rng.Intn(121)) * time.Second
+	default:
+		t.burstCount = 0
+		wait = time.Duration(240+t.rng.Intn(181)) * time.Second
+	}
+	t.nextAllowedAt = now.Add(wait)
 }
 
 // RecentComments retourne les derniers commentaires pour éviter que le modèle ne se répète.

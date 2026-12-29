@@ -1828,7 +1828,13 @@
       runCompanionTick(true);
     }
 
-    setInterval(() => runCompanionTick(false), 25000);
+    (function scheduleCompanionLoop() {
+      const delayMs = 12000 + Math.floor(Math.random() * 17000);
+      setTimeout(async () => {
+        await runCompanionTick(false);
+        scheduleCompanionLoop();
+      }, delayMs);
+    })();
 
     // === PERSONNAGE ANUBIS DÉPLAÇABLE ===
     (function initMascotDrag() {
