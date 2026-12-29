@@ -164,6 +164,7 @@ typedef size_t               (*pfn_llama_state_set_data)(llama_context* ctx, con
 typedef llama_memory_t       (*pfn_llama_get_memory)(const llama_context* ctx);
 typedef void                 (*pfn_llama_memory_clear)(llama_memory_t mem, bool data);
 typedef bool                 (*pfn_llama_memory_seq_rm)(llama_memory_t mem, llama_seq_id seq_id, llama_pos p0, llama_pos p1);
+typedef void                 (*pfn_llama_set_n_threads)(llama_context* ctx, int32_t n_threads, int32_t n_threads_batch);
 
 /* MTP (NextN) C API */
 typedef void                 (*pfn_llama_set_embeddings_nextn)(llama_context* ctx, bool value, bool masked);
@@ -230,6 +231,7 @@ typedef struct {
     pfn_llama_get_memory get_memory;
     pfn_llama_memory_clear memory_clear;
     pfn_llama_memory_seq_rm memory_seq_rm;
+    pfn_llama_set_n_threads set_n_threads;
 
     pfn_llama_set_embeddings_nextn set_embeddings_nextn;
     pfn_llama_get_embeddings_nextn_ith get_embeddings_nextn_ith;
@@ -332,6 +334,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.get_memory           = (pfn_llama_get_memory)GetProcAddress(h, "llama_get_memory");
     g_llama.memory_clear         = (pfn_llama_memory_clear)GetProcAddress(h, "llama_memory_clear");
     g_llama.memory_seq_rm        = (pfn_llama_memory_seq_rm)GetProcAddress(h, "llama_memory_seq_rm");
+    g_llama.set_n_threads        = (pfn_llama_set_n_threads)GetProcAddress(h, "llama_set_n_threads");
 
     g_llama.set_embeddings_nextn        = (pfn_llama_set_embeddings_nextn)GetProcAddress(h, "llama_set_embeddings_nextn");
     g_llama.get_embeddings_nextn_ith    = (pfn_llama_get_embeddings_nextn_ith)GetProcAddress(h, "llama_get_embeddings_nextn_ith");
@@ -400,7 +403,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_seq_max = 1;
     cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN pour rollback MTP exact */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
-    cparams.n_threads_batch = 12;
+    cparams.n_threads_batch = 8; /* 8 cœurs physiques Ryzen 9 (évite contention SMT sur prefill) */
     cparams.flash_attn_type = 1;
     cparams.type_k = 8;
     cparams.type_v = 8;
@@ -499,6 +502,17 @@ int anubis_llama_kv_clear(void) {
     g_llama.has_mtp_draft = 0;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
+    return ANUBIS_OK;
+}
+
+int anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch) {
+    if (!g_llama.active || !g_llama.set_n_threads) return ANUBIS_ERR_NO_BACKEND;
+    int32_t t = n_threads > 0 ? (int32_t)n_threads : 7;
+    int32_t tb = n_threads_batch > 0 ? (int32_t)n_threads_batch : 8;
+    g_llama.set_n_threads(g_llama.ctx, t, tb);
+    if (g_llama.ctx_mtp) {
+        g_llama.set_n_threads(g_llama.ctx_mtp, t, t);
+    }
     return ANUBIS_OK;
 }
 

@@ -308,6 +308,15 @@ func (p *Passeur) SetVRAMBudget(mb uint32) error {
 	return nil
 }
 
+// SetThreads applique dynamiquement le nombre de threads CPU du profil thermique (silent/balanced/turbo).
+func (p *Passeur) SetThreads(nThreads, nThreadsBatch uint32) {
+	if p.bridge != nil && p.UsingLlamaBackend() {
+		p.onCUDAThread(func() {
+			p.bridge.SetThreads(nThreads, nThreadsBatch)
+		})
+	}
+}
+
 // HandleVRAMDegradation applique la dégradation gracieuse (Section 10) :
 // éviction des experts non-statiques vers CPU/AVX2 puis réduction 16k -> 12k -> 8k.
 func (p *Passeur) HandleVRAMDegradation() int32 {
@@ -569,9 +578,10 @@ func (p *Passeur) generateWithLlamaOnThread(
 
 	for generated < maxTokens {
 		if err := ctx.Err(); err != nil {
-			// On invalide le suivi KV incrémental en cas d'interruption Stop en plein vol
+			// Même après Stop, history ne contient que les tokens déjà committés dans n_past :
+			// on conserve le KV/GDN pour éviter de tout re-prefill au prochain message !
 			p.mu.Lock()
-			p.kvTokens = nil
+			p.kvTokens = append([]int32(nil), history...)
 			p.mu.Unlock()
 			return GenerateResult{}, err
 		}

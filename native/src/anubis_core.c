@@ -35,6 +35,7 @@ extern int  anubis_llama_tokenize(const char* text, int32_t* out_tokens, uint32_
 extern int  anubis_llama_token_to_piece(int32_t token, char* out_buf, uint32_t buf_size, int32_t* out_len);
 extern int  anubis_llama_is_eos(int32_t token);
 extern int  anubis_llama_kv_clear(void);
+extern int  anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch);
 extern int  anubis_llama_prefill(const int32_t* tokens, uint32_t count);
 extern int  anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token);
 extern int  anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count, float temperature,
@@ -274,6 +275,10 @@ ANUBIS_API int32_t anubis_is_eos(int32_t token) {
 
 ANUBIS_API int32_t anubis_kv_clear(void) {
     return anubis_llama_kv_clear();
+}
+
+ANUBIS_API int32_t anubis_set_threads(uint32_t n_threads, uint32_t n_threads_batch) {
+    return anubis_llama_set_threads(n_threads, n_threads_batch);
 }
 
 ANUBIS_API int32_t anubis_state_save(const char* path) {

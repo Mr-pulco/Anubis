@@ -120,6 +120,7 @@ ANUBIS_API int32_t anubis_tokenize(const char* text, int32_t* out_tokens, uint32
 ANUBIS_API int32_t anubis_token_to_piece(int32_t token, char* out_buf, uint32_t buf_size, int32_t* out_len);
 ANUBIS_API int32_t anubis_is_eos(int32_t token);
 ANUBIS_API int32_t anubis_kv_clear(void);
+ANUBIS_API int32_t anubis_set_threads(uint32_t n_threads, uint32_t n_threads_batch);
 ANUBIS_API int32_t anubis_state_save(const char* path);
 ANUBIS_API int32_t anubis_state_load(const char* path);
 

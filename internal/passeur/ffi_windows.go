@@ -72,6 +72,7 @@ type NativeBridge struct {
 	procTokenToPiece *syscall.LazyProc
 	procIsEOS        *syscall.LazyProc
 	procKVClear      *syscall.LazyProc
+	procSetThreads   *syscall.LazyProc
 	procStateSave    *syscall.LazyProc
 	procStateLoad    *syscall.LazyProc
 	procPrefill      *syscall.LazyProc
@@ -127,6 +128,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procTokenToPiece: dll.NewProc("anubis_token_to_piece"),
 		procIsEOS:        dll.NewProc("anubis_is_eos"),
 		procKVClear:      dll.NewProc("anubis_kv_clear"),
+		procSetThreads:   dll.NewProc("anubis_set_threads"),
 		procStateSave:    dll.NewProc("anubis_state_save"),
 		procStateLoad:    dll.NewProc("anubis_state_load"),
 		procPrefill:      dll.NewProc("anubis_prefill_chunk"),
@@ -236,6 +238,12 @@ func (b *NativeBridge) IsEOS(token int32) bool {
 
 func (b *NativeBridge) KVClear() {
 	b.procKVClear.Call()
+}
+
+func (b *NativeBridge) SetThreads(nThreads, nThreadsBatch uint32) {
+	if b != nil && b.loaded && b.procSetThreads != nil {
+		b.procSetThreads.Call(uintptr(nThreads), uintptr(nThreadsBatch))
+	}
 }
 
 func (b *NativeBridge) StateSave(path string) error {

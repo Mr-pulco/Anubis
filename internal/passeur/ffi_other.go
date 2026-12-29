@@ -53,6 +53,7 @@ func (b *NativeBridge) Tokenize(text string, maxTokens uint32) ([]int32, error) 
 func (b *NativeBridge) TokenToPiece(token int32) (string, error) { return "", nil }
 func (b *NativeBridge) IsEOS(token int32) bool                   { return false }
 func (b *NativeBridge) KVClear()                                 {}
+func (b *NativeBridge) SetThreads(nThreads, nThreadsBatch uint32) {}
 func (b *NativeBridge) StateSave(path string) error              { return nil }
 func (b *NativeBridge) StateLoad(path string) error              { return nil }
 func (b *NativeBridge) PrefillChunk(chunkID uint64, tokens []int32, flags uint32, bm25 float32, topK, threads uint32) error {
