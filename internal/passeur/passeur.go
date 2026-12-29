@@ -331,6 +331,35 @@ func (p *Passeur) SetThreads(nThreads, nThreadsBatch uint32) {
 	}
 }
 
+// SaveKVSnapshot sauvegarde l'état binaire KV/GDN actif sur disque (L'Embaumement).
+func (p *Passeur) SaveKVSnapshot(path string) error {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return nil
+	}
+	var err error
+	p.onCUDAThread(func() {
+		err = p.bridge.StateSave(path)
+	})
+	return err
+}
+
+// LoadKVSnapshot restaure un état binaire KV/GDN embaumé depuis le disque.
+func (p *Passeur) LoadKVSnapshot(path string) error {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return nil
+	}
+	var err error
+	p.onCUDAThread(func() {
+		err = p.bridge.StateLoad(path)
+		if err == nil {
+			p.mu.Lock()
+			p.kvTokens = nil
+			p.mu.Unlock()
+		}
+	})
+	return err
+}
+
 // EnforceThermalPolicy implémente la gouvernance thermique automatique (Section 13.1) :
 // abaisse les threads CPU dès GPU >= 84°C ou CPU >= 92°C, et restaure avec hystérésis (GPU <= 79°C et CPU <= 86°C).
 func (p *Passeur) EnforceThermalPolicy(gpuTempC, cpuTempC float64) bool {

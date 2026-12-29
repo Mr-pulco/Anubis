@@ -74,6 +74,8 @@ type NativeBridge struct {
 	procKVClear      *syscall.LazyProc
 	procKVTruncate   *syscall.LazyProc
 	procSetThreads   *syscall.LazyProc
+	procSetLoRA      *syscall.LazyProc
+	procSetGrammar   *syscall.LazyProc
 	procStateSave    *syscall.LazyProc
 	procStateLoad    *syscall.LazyProc
 	procPrefill      *syscall.LazyProc
@@ -131,6 +133,8 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procKVClear:      dll.NewProc("anubis_kv_clear"),
 		procKVTruncate:   dll.NewProc("anubis_kv_truncate"),
 		procSetThreads:   dll.NewProc("anubis_set_threads"),
+		procSetLoRA:      dll.NewProc("anubis_set_lora"),
+		procSetGrammar:   dll.NewProc("anubis_set_grammar"),
 		procStateSave:    dll.NewProc("anubis_state_save"),
 		procStateLoad:    dll.NewProc("anubis_state_load"),
 		procPrefill:      dll.NewProc("anubis_prefill_chunk"),
@@ -254,6 +258,37 @@ func (b *NativeBridge) SetThreads(nThreads, nThreadsBatch uint32) {
 	if b != nil && b.loaded && b.procSetThreads != nil {
 		b.procSetThreads.Call(uintptr(nThreads), uintptr(nThreadsBatch))
 	}
+}
+
+func (b *NativeBridge) SetLoRA(loraPath string, scale float32) error {
+	if b == nil || !b.loaded || b.procSetLoRA == nil {
+		return nil
+	}
+	pb := cStringBytes(loraPath)
+	var pinner runtime.Pinner
+	pinner.Pin(&pb[0])
+	defer pinner.Unpin()
+	scaleMilli := uint32(scale * 1000.0)
+	r, _, _ := b.procSetLoRA.Call(uintptr(unsafe.Pointer(&pb[0])), uintptr(scaleMilli))
+	if int32(r) != 0 {
+		return fmt.Errorf("anubis_set_lora erreur ABI %d", int32(r))
+	}
+	return nil
+}
+
+func (b *NativeBridge) SetGrammar(grammarStr string) error {
+	if b == nil || !b.loaded || b.procSetGrammar == nil {
+		return nil
+	}
+	gb := cStringBytes(grammarStr)
+	var pinner runtime.Pinner
+	pinner.Pin(&gb[0])
+	defer pinner.Unpin()
+	r, _, _ := b.procSetGrammar.Call(uintptr(unsafe.Pointer(&gb[0])))
+	if int32(r) != 0 {
+		return fmt.Errorf("anubis_set_grammar erreur ABI %d", int32(r))
+	}
+	return nil
 }
 
 func (b *NativeBridge) StateSave(path string) error {

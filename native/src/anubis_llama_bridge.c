@@ -22,14 +22,29 @@
   #include <windows.h>
 #endif
 
-typedef struct llama_model     llama_model;
-typedef struct llama_context   llama_context;
-typedef struct llama_vocab     llama_vocab;
-typedef struct llama_batch_ext llama_batch_ext;
-typedef struct llama_memory_i* llama_memory_t;
-typedef int32_t                llama_token;
-typedef int32_t                llama_pos;
-typedef int32_t                llama_seq_id;
+typedef struct llama_model        llama_model;
+typedef struct llama_context      llama_context;
+typedef struct llama_vocab        llama_vocab;
+typedef struct llama_batch_ext    llama_batch_ext;
+typedef struct llama_adapter_lora llama_adapter_lora;
+typedef struct llama_sampler      llama_sampler;
+typedef struct llama_memory_i*    llama_memory_t;
+typedef int32_t                   llama_token;
+typedef int32_t                   llama_pos;
+typedef int32_t                   llama_seq_id;
+
+typedef struct {
+    llama_token id;
+    float       logit;
+    float       p;
+} llama_token_data;
+
+typedef struct {
+    llama_token_data* data;
+    size_t            size;
+    int64_t           selected;
+    bool              sorted;
+} llama_token_data_array;
 
 typedef struct {
     int32_t      n_tokens;
@@ -178,6 +193,15 @@ typedef bool                 (*pfn_llama_batch_ext_set_embd_state)(llama_batch_e
 typedef bool                 (*pfn_llama_batch_ext_set_output_logits)(llama_batch_ext* batch, int32_t idx, bool value);
 typedef int32_t              (*pfn_llama_process)(llama_context* ctx, int32_t type, llama_batch_ext* batch);
 
+/* LoRA & GBNF Grammar C API */
+typedef llama_adapter_lora*  (*pfn_llama_adapter_lora_init)(llama_model* model, const char* path_lora);
+typedef void                 (*pfn_llama_adapter_lora_free)(llama_adapter_lora* adapter);
+typedef int32_t              (*pfn_llama_set_adapters_lora)(llama_context* ctx, llama_adapter_lora** adapters, size_t n_adapters, float* scales);
+typedef llama_sampler*       (*pfn_llama_sampler_init_grammar)(const llama_vocab* vocab, const char* grammar_str, const char* grammar_root);
+typedef void                 (*pfn_llama_sampler_apply)(llama_sampler* smpl, llama_token_data_array* cur_p);
+typedef void                 (*pfn_llama_sampler_accept)(llama_sampler* smpl, llama_token token);
+typedef void                 (*pfn_llama_sampler_free)(llama_sampler* smpl);
+
 typedef struct {
 #ifdef _WIN32
     HMODULE lib;
@@ -201,6 +225,9 @@ typedef struct {
     llama_token recent_gen[128];
     int recent_gen_len;
     int recent_gen_pos;
+    llama_adapter_lora* lora_adapter;
+    llama_sampler* grammar_smpl;
+    llama_token_data* g_tok_data;
     llama_model_tensor_buft_override cmoe_overrides[3];
     llama_batch spec_batch;
     int spec_batch_ready;
@@ -243,6 +270,14 @@ typedef struct {
     pfn_llama_batch_ext_set_embd_state batch_ext_set_embd_state;
     pfn_llama_batch_ext_set_output_logits batch_ext_set_output_logits;
     pfn_llama_process process;
+
+    pfn_llama_adapter_lora_init adapter_lora_init;
+    pfn_llama_adapter_lora_free adapter_lora_free;
+    pfn_llama_set_adapters_lora set_adapters_lora;
+    pfn_llama_sampler_init_grammar sampler_init_grammar;
+    pfn_llama_sampler_apply sampler_apply;
+    pfn_llama_sampler_accept sampler_accept;
+    pfn_llama_sampler_free sampler_free;
 } LlamaBridge;
 
 static LlamaBridge g_llama = {0};
@@ -252,6 +287,21 @@ int anubis_llama_is_active(void) {
 }
 
 void anubis_llama_unload(void) {
+    if (g_llama.grammar_smpl && g_llama.sampler_free) {
+        g_llama.sampler_free(g_llama.grammar_smpl);
+        g_llama.grammar_smpl = NULL;
+    }
+    if (g_llama.g_tok_data) {
+        free(g_llama.g_tok_data);
+        g_llama.g_tok_data = NULL;
+    }
+    if (g_llama.lora_adapter && g_llama.adapter_lora_free) {
+        if (g_llama.ctx && g_llama.set_adapters_lora) {
+            g_llama.set_adapters_lora(g_llama.ctx, NULL, 0, NULL);
+        }
+        g_llama.adapter_lora_free(g_llama.lora_adapter);
+        g_llama.lora_adapter = NULL;
+    }
     if (g_llama.mtp_batch && g_llama.batch_ext_free) {
         g_llama.batch_ext_free(g_llama.mtp_batch);
         g_llama.mtp_batch = NULL;
@@ -346,6 +396,14 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.batch_ext_set_embd_state    = (pfn_llama_batch_ext_set_embd_state)GetProcAddress(h, "llama_batch_ext_set_embd_state");
     g_llama.batch_ext_set_output_logits = (pfn_llama_batch_ext_set_output_logits)GetProcAddress(h, "llama_batch_ext_set_output_logits");
     g_llama.process                     = (pfn_llama_process)GetProcAddress(h, "llama_process");
+
+    g_llama.adapter_lora_init           = (pfn_llama_adapter_lora_init)GetProcAddress(h, "llama_adapter_lora_init");
+    g_llama.adapter_lora_free           = (pfn_llama_adapter_lora_free)GetProcAddress(h, "llama_adapter_lora_free");
+    g_llama.set_adapters_lora           = (pfn_llama_set_adapters_lora)GetProcAddress(h, "llama_set_adapters_lora");
+    g_llama.sampler_init_grammar        = (pfn_llama_sampler_init_grammar)GetProcAddress(h, "llama_sampler_init_grammar");
+    g_llama.sampler_apply               = (pfn_llama_sampler_apply)GetProcAddress(h, "llama_sampler_apply");
+    g_llama.sampler_accept              = (pfn_llama_sampler_accept)GetProcAddress(h, "llama_sampler_accept");
+    g_llama.sampler_free                = (pfn_llama_sampler_free)GetProcAddress(h, "llama_sampler_free");
 
     if (!g_llama.backend_init || !g_llama.model_default_params || !g_llama.ctx_default_params ||
         !g_llama.model_load || !g_llama.init_from_model || !g_llama.get_vocab ||
@@ -528,6 +586,46 @@ int anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch) {
     return ANUBIS_OK;
 }
 
+int anubis_llama_set_lora(const char* lora_path, uint32_t scale_milli) {
+    if (!g_llama.active || !g_llama.set_adapters_lora) return ANUBIS_ERR_NO_BACKEND;
+    if (g_llama.lora_adapter) {
+        g_llama.set_adapters_lora(g_llama.ctx, NULL, 0, NULL);
+        if (g_llama.adapter_lora_free) g_llama.adapter_lora_free(g_llama.lora_adapter);
+        g_llama.lora_adapter = NULL;
+    }
+    if (!lora_path || lora_path[0] == '\0') {
+        return ANUBIS_OK;
+    }
+    if (!g_llama.adapter_lora_init) return ANUBIS_ERR_NO_BACKEND;
+    g_llama.lora_adapter = g_llama.adapter_lora_init(g_llama.model, lora_path);
+    if (!g_llama.lora_adapter) return ANUBIS_ERR_IO;
+    float scale = scale_milli > 0 ? ((float)scale_milli / 1000.0f) : 1.0f;
+    if (g_llama.set_adapters_lora(g_llama.ctx, &g_llama.lora_adapter, 1, &scale) != 0) {
+        return ANUBIS_ERR_IO;
+    }
+    return ANUBIS_OK;
+}
+
+int anubis_llama_set_grammar(const char* grammar_str) {
+    if (!g_llama.active) return ANUBIS_ERR_NO_BACKEND;
+    if (g_llama.grammar_smpl && g_llama.sampler_free) {
+        g_llama.sampler_free(g_llama.grammar_smpl);
+        g_llama.grammar_smpl = NULL;
+    }
+    if (!grammar_str || grammar_str[0] == '\0') {
+        return ANUBIS_OK;
+    }
+    if (!g_llama.sampler_init_grammar || !g_llama.sampler_apply || !g_llama.sampler_accept) {
+        return ANUBIS_ERR_NO_BACKEND;
+    }
+    g_llama.grammar_smpl = g_llama.sampler_init_grammar(g_llama.vocab, grammar_str, "root");
+    if (!g_llama.grammar_smpl) return ANUBIS_ERR_INVALID_ARG;
+    if (!g_llama.g_tok_data) {
+        g_llama.g_tok_data = (llama_token_data*)malloc((size_t)g_llama.n_vocab * sizeof(llama_token_data));
+    }
+    return ANUBIS_OK;
+}
+
 int anubis_llama_prefill(const int32_t* tokens, uint32_t count) {
     if (!g_llama.active || !tokens || count == 0) return ANUBIS_ERR_NO_BACKEND;
     llama_batch batch = g_llama.batch_get_one((llama_token*)tokens, (int32_t)count);
@@ -565,6 +663,21 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
         }
     }
 
+    /* Application optionnelle de la grammaire GBNF du preset actif */
+    if (g_llama.grammar_smpl && g_llama.sampler_apply && g_llama.g_tok_data) {
+        for (int32_t i = 0; i < n; ++i) {
+            g_llama.g_tok_data[i].id = i;
+            g_llama.g_tok_data[i].logit = logits[i];
+            g_llama.g_tok_data[i].p = 0.0f;
+        }
+        llama_token_data_array cur_p = { g_llama.g_tok_data, (size_t)n, -1, false };
+        g_llama.sampler_apply(g_llama.grammar_smpl, &cur_p);
+        for (size_t i = 0; i < cur_p.size; ++i) {
+            logits[cur_p.data[i].id] = cur_p.data[i].logit;
+        }
+    }
+
+    int32_t chosen = 0;
     if (temperature <= 0.05f) {
         int32_t best = 0;
         float best_val = logits[0];
@@ -574,56 +687,60 @@ static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
                 best = i;
             }
         }
-        return best;
-    }
+        chosen = best;
+    } else {
+        enum { K = 32 };
+        int32_t top_idx[K];
+        float   top_val[K];
+        for (int j = 0; j < K; ++j) {
+            top_idx[j] = 0;
+            top_val[j] = -1e30f;
+        }
+        float min_top = -1e30f;
+        int min_pos = 0;
 
-    enum { K = 32 };
-    int32_t top_idx[K];
-    float   top_val[K];
-    for (int j = 0; j < K; ++j) {
-        top_idx[j] = 0;
-        top_val[j] = -1e30f;
-    }
-    float min_top = -1e30f;
-    int min_pos = 0;
-
-    for (int32_t i = 0; i < n; ++i) {
-        float v = logits[i];
-        if (v > min_top) {
-            top_val[min_pos] = v;
-            top_idx[min_pos] = i;
-            min_top = top_val[0];
-            min_pos = 0;
-            for (int j = 1; j < K; ++j) {
-                if (top_val[j] < min_top) {
-                    min_top = top_val[j];
-                    min_pos = j;
+        for (int32_t i = 0; i < n; ++i) {
+            float v = logits[i];
+            if (v > min_top) {
+                top_val[min_pos] = v;
+                top_idx[min_pos] = i;
+                min_top = top_val[0];
+                min_pos = 0;
+                for (int j = 1; j < K; ++j) {
+                    if (top_val[j] < min_top) {
+                        min_top = top_val[j];
+                        min_pos = j;
+                    }
                 }
+            }
+        }
+
+        float max_l = top_val[0];
+        for (int j = 1; j < K; ++j) {
+            if (top_val[j] > max_l) max_l = top_val[j];
+        }
+
+        double probs[K];
+        double sum = 0.0;
+        for (int j = 0; j < K; ++j) {
+            probs[j] = exp((double)(top_val[j] - max_l) / (double)temperature);
+            sum += probs[j];
+        }
+
+        double r = ((double)(llama_rand(&g_llama.prng) & 0xFFFFFF) / (double)0x1000000) * sum;
+        double acc = 0.0;
+        chosen = top_idx[0];
+        for (int j = 0; j < K; ++j) {
+            acc += probs[j];
+            if (acc >= r) {
+                chosen = top_idx[j];
+                break;
             }
         }
     }
 
-    float max_l = top_val[0];
-    for (int j = 1; j < K; ++j) {
-        if (top_val[j] > max_l) max_l = top_val[j];
-    }
-
-    double probs[K];
-    double sum = 0.0;
-    for (int j = 0; j < K; ++j) {
-        probs[j] = exp((double)(top_val[j] - max_l) / (double)temperature);
-        sum += probs[j];
-    }
-
-    double r = ((double)(llama_rand(&g_llama.prng) & 0xFFFFFF) / (double)0x1000000) * sum;
-    double acc = 0.0;
-    int32_t chosen = top_idx[0];
-    for (int j = 0; j < K; ++j) {
-        acc += probs[j];
-        if (acc >= r) {
-            chosen = top_idx[j];
-            break;
-        }
+    if (g_llama.grammar_smpl && g_llama.sampler_accept) {
+        g_llama.sampler_accept(g_llama.grammar_smpl, chosen);
     }
     return chosen;
 }

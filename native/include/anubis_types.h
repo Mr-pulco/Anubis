@@ -122,6 +122,8 @@ ANUBIS_API int32_t anubis_is_eos(int32_t token);
 ANUBIS_API int32_t anubis_kv_clear(void);
 ANUBIS_API int32_t anubis_kv_truncate(int32_t pos);
 ANUBIS_API int32_t anubis_set_threads(uint32_t n_threads, uint32_t n_threads_batch);
+ANUBIS_API int32_t anubis_set_lora(const char* lora_path, uint32_t scale_milli);
+ANUBIS_API int32_t anubis_set_grammar(const char* grammar_str);
 ANUBIS_API int32_t anubis_state_save(const char* path);
 ANUBIS_API int32_t anubis_state_load(const char* path);
 

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -44,6 +45,8 @@ func main() {
 		runBench(os.Args[2:])
 	case "convert":
 		runConvert(os.Args[2:])
+	case "watchdog":
+		runWatchdog(os.Args[2:])
 	case "-h", "--help", "help":
 		printUsage()
 	default:
@@ -137,6 +140,20 @@ func runServe(args []string) {
 			s.RAMReclaimedMB = rep.ReclaimedMB
 			s.ReclaimerStatus = rep.Status
 		})
+		stateFile := filepath.Join(*dataDir, "reclaim_pids.json")
+		if err := rec.SaveStateFile(stateFile); err == nil {
+			if exe, eErr := os.Executable(); eErr == nil {
+				wdCmd := exec.Command(exe, "watchdog", "--parent-pid", fmt.Sprintf("%d", os.Getpid()), "--state-file", stateFile)
+				if wdErr := wdCmd.Start(); wdErr == nil {
+					defer func() {
+						if wdCmd.Process != nil {
+							_ = wdCmd.Process.Kill()
+						}
+						_ = os.Remove(stateFile)
+					}()
+				}
+			}
+		}
 	}
 	defer rec.Restore()
 
@@ -308,4 +325,15 @@ func runConvert(args []string) {
 		log.Fatalf("Conversion échouée: %v", err)
 	}
 	fmt.Printf("Conversion ANUBIS01 terminée: %s (%d octets, aligné 4096o)\n", *outPath, written)
+}
+
+func runWatchdog(args []string) {
+	fs := flag.NewFlagSet("watchdog", flag.ExitOnError)
+	parentPID := fs.Uint("parent-pid", 0, "PID du processus anubis serve surveillé")
+	stateFile := fs.String("state-file", "", "Fichier JSON des PIDs à restaurer")
+	_ = fs.Parse(args)
+	if *parentPID == 0 || *stateFile == "" {
+		os.Exit(1)
+	}
+	_ = reclaimer.RunWatchdog(uint32(*parentPID), *stateFile)
 }
