@@ -1,7 +1,10 @@
 /*
  * Anubis llama.cpp Dynamic Bridge (llama.dll — ABI exacte b13800)
- * Charge dynamiquement llama.dll (et ggml-cuda.dll / ggml-cpu-*.dll) au runtime
- * pour exécuter de vrais fichiers .gguf (ex. Qwen4-35B-A3B-Q5PLE) derrière l'ABI plate Anubis.
+ * Implémente nativement le profil haute performance MoE faible VRAM :
+ *   - -cmoe : 100% couches denses/GDN/attention/KV en VRAM + experts MoE sur CPU (tensor_buft_overrides)
+ *   - --load-mode none + use_extra_bufts=true (weight repacking AVX2)
+ *   - -ctk q8_0 -ctv q8_0 -fa on -np 1 --ctx-checkpoints 0
+ *   - threads=7 (decode) / threads_batch=12 (prefill) + HIGH_PRIORITY_CLASS + CUDA_MODULE_LOADING=LAZY
  */
 
 #include "../include/anubis_types.h"
@@ -36,10 +39,15 @@ typedef struct {
     int8_t*      logits;
 } llama_batch;
 
-/* Layout binaire EXACT de struct llama_model_params (llama.cpp b13800, include/llama.h:332-370) */
+typedef struct {
+    const char* pattern;
+    void*       buft;
+} llama_model_tensor_buft_override;
+
+/* Layout binaire EXACT de struct llama_model_params (llama.cpp b13800) */
 typedef struct {
     void*        devices;
-    const void*  tensor_buft_overrides;
+    const llama_model_tensor_buft_override* tensor_buft_overrides;
 
     int32_t      n_gpu_layers;
     int32_t      split_mode;
@@ -62,7 +70,7 @@ typedef struct {
     bool         load_mtp;
 } llama_model_params;
 
-/* Layout binaire EXACT de struct llama_context_params (llama.cpp b13800, include/llama.h:379-453) */
+/* Layout binaire EXACT de struct llama_context_params (llama.cpp b13800) */
 typedef struct {
     uint32_t     n_ctx;
     uint32_t     n_batch;
@@ -117,6 +125,7 @@ typedef struct {
     llama_context* ctx_other;
 } llama_context_params;
 
+typedef void*                (*pfn_ggml_backend_cpu_buffer_type)(void);
 typedef void                 (*pfn_llama_backend_init)(void);
 typedef void                 (*pfn_llama_backend_free)(void);
 typedef llama_model_params   (*pfn_llama_model_default_params)(void);
@@ -153,6 +162,7 @@ typedef struct {
     int32_t n_vocab;
     llama_token eos_token;
     uint32_t prng;
+    llama_model_tensor_buft_override cmoe_overrides[3];
 
     pfn_llama_backend_init backend_init;
     pfn_llama_backend_free backend_free;
@@ -214,6 +224,10 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     if (!model_path || model_path[0] == '\0') return ANUBIS_ERR_INVALID_ARG;
     anubis_llama_unload();
 
+    /* Optimisation démarrage CUDA et priorité processus (équivalent start /high + CUDA_MODULE_LOADING=LAZY) */
+    _putenv_s("CUDA_MODULE_LOADING", "LAZY");
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+
     const char* dll = (llama_dll_path && llama_dll_path[0] != '\0') ? llama_dll_path : "llama.dll";
     HMODULE h = LoadLibraryA(dll);
     if (!h) return ANUBIS_ERR_NO_BACKEND;
@@ -253,7 +267,35 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.backend_init();
 
     llama_model_params mparams = g_llama.model_default_params();
-    mparams.n_gpu_layers = n_gpu_layers;
+    /* --load-mode none : évite les page faults mmap et active le weight repacking AVX2 */
+    mparams.load_mode = 0; /* LLAMA_LOAD_MODE_NONE */
+    mparams.use_extra_bufts = true;
+
+    /* Mode -cmoe (CPU-MoE) : toutes les couches denses en VRAM (n_gpu_layers=-1),
+       uniquement les tenseurs d'experts MoE (.ffn_*_exps.) sur CPU AVX2 ! */
+    void* cpu_buft = NULL;
+    HMODULE hBase = GetModuleHandleA("ggml-base.dll");
+    if (hBase) {
+        pfn_ggml_backend_cpu_buffer_type fnCpuBuft =
+            (pfn_ggml_backend_cpu_buffer_type)GetProcAddress(hBase, "ggml_backend_cpu_buffer_type");
+        if (fnCpuBuft) {
+            cpu_buft = fnCpuBuft();
+        }
+    }
+
+    if (n_gpu_layers < 0 && cpu_buft != NULL) {
+        /* -cmoe actif : 100% couches denses/GDN/attention sur GPU, experts MoE sur CPU */
+        g_llama.cmoe_overrides[0].pattern = "\\.ffn_(up|down|gate)_exps\\.";
+        g_llama.cmoe_overrides[0].buft    = cpu_buft;
+        g_llama.cmoe_overrides[1].pattern = "\\.ffn_.*_exps\\.";
+        g_llama.cmoe_overrides[1].buft    = cpu_buft;
+        g_llama.cmoe_overrides[2].pattern = NULL;
+        g_llama.cmoe_overrides[2].buft    = NULL;
+        mparams.tensor_buft_overrides = g_llama.cmoe_overrides;
+        mparams.n_gpu_layers = -1; /* toutes les couches denses sur RTX 3050 */
+    } else {
+        mparams.n_gpu_layers = n_gpu_layers;
+    }
 
     g_llama.model = g_llama.model_load(model_path, mparams);
     if (!g_llama.model) {
@@ -262,14 +304,16 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     }
 
     llama_context_params cparams = g_llama.ctx_default_params();
-    cparams.n_ctx = n_ctx > 0 ? n_ctx : 4096;
+    cparams.n_ctx = n_ctx > 0 ? n_ctx : 12288;
     cparams.n_batch = 512;
     cparams.n_ubatch = 512;
-    cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 8;
-    cparams.n_threads_batch = cparams.n_threads;
-    cparams.flash_attn_type = 1; /* LLAMA_FLASH_ATTN_TYPE_ENABLED */
-    cparams.type_k = 8;          /* GGML_TYPE_Q8_0 : divise par 2 la VRAM du KV cache */
-    cparams.type_v = 8;          /* GGML_TYPE_Q8_0 */
+    cparams.n_seq_max = 1;       /* -np 1 */
+    cparams.n_rs_seq = 0;        /* --ctx-checkpoints 0 */
+    cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
+    cparams.n_threads_batch = 12;/* --threads-batch 12 pour prefill rapide */
+    cparams.flash_attn_type = 1; /* -fa on */
+    cparams.type_k = 8;          /* -ctk q8_0 */
+    cparams.type_v = 8;          /* -ctv q8_0 */
     cparams.offload_kqv = true;
     cparams.op_offload = true;
 
@@ -340,6 +384,7 @@ static uint32_t llama_rand(uint32_t* s) {
     return x;
 }
 
+/* Sampling ultra-rapide Top-K(40) + Température (évite exp() sur 152k logits) */
 int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token) {
     if (!g_llama.active || !out_token) return ANUBIS_ERR_NO_BACKEND;
 
@@ -366,28 +411,53 @@ int anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* ou
         return ANUBIS_OK;
     }
 
-    float max_l = logits[0];
-    for (int32_t i = 1; i < n; ++i) {
-        if (logits[i] > max_l) max_l = logits[i];
+    /* Extraction rapide du Top-32 en une seule passe O(n) sans exp() */
+    enum { K = 32 };
+    int32_t top_idx[K];
+    float   top_val[K];
+    for (int j = 0; j < K; ++j) {
+        top_idx[j] = 0;
+        top_val[j] = -1e30f;
+    }
+    float min_top = -1e30f;
+    int min_pos = 0;
+
+    for (int32_t i = 0; i < n; ++i) {
+        float v = logits[i];
+        if (v > min_top) {
+            top_val[min_pos] = v;
+            top_idx[min_pos] = i;
+            min_top = top_val[0];
+            min_pos = 0;
+            for (int j = 1; j < K; ++j) {
+                if (top_val[j] < min_top) {
+                    min_top = top_val[j];
+                    min_pos = j;
+                }
+            }
+        }
     }
 
+    float max_l = top_val[0];
+    for (int j = 1; j < K; ++j) {
+        if (top_val[j] > max_l) max_l = top_val[j];
+    }
+
+    double probs[K];
     double sum = 0.0;
-    for (int32_t i = 0; i < n; ++i) {
-        float scaled = (logits[i] - max_l) / temperature;
-        if (scaled > -20.0f) sum += exp((double)scaled);
+    for (int j = 0; j < K; ++j) {
+        probs[j] = exp((double)(top_val[j] - max_l) / (double)temperature);
+        sum += probs[j];
     }
 
     double r = ((double)(llama_rand(&g_llama.prng) & 0xFFFFFF) / (double)0x1000000) * sum;
     double acc = 0.0;
-    int32_t chosen = 0;
-    for (int32_t i = 0; i < n; ++i) {
-        float scaled = (logits[i] - max_l) / temperature;
-        if (scaled > -20.0f) {
-            acc += exp((double)scaled);
-            if (acc >= r) {
-                chosen = i;
-                break;
-            }
+    int32_t chosen = top_idx[0];
+    for (int j = 0; j < K; ++j) {
+        acc += probs[j];
+        if (acc >= r) {
+            chosen = top_idx[j];
+            break;
         }
     }
     *out_token = chosen;

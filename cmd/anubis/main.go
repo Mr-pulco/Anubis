@@ -69,12 +69,13 @@ func runServe(args []string) {
 	modelPath := fs.String("model", "", "Chemin vers le modèle .gguf")
 	dllPath := fs.String("dll", "", "Chemin explicite vers anubis_core.dll")
 	llamaDLL := fs.String("llama-dll", "llama.dll", "Chemin vers llama.dll (inférence GGUF réelle)")
-	nGPULayers := fs.Int("n-gpu-layers", 24, "Nombre de couches denses placées en VRAM (RTX 3050)")
+	nGPULayers := fs.Int("n-gpu-layers", -1, "Couches GPU (-1 = mode -cmoe : 100% couches denses GPU + experts MoE CPU)")
+	ctxSize := fs.Uint("ctx", 12288, "Taille de la fenêtre de contexte (tokens)")
 	useCUDA := fs.Bool("use-cuda", true, "Activer le Driver CUDA réel (nvcuda.dll) pour le double buffering DMA")
 	dataDir := fs.String("data-dir", ".anubis_data", "Répertoire des archives ANUBIS01 et snapshots *.kvbin")
 	logFile := fs.String("log-file", "", "Fichier de logs lisible (par défaut <data-dir>/anubis.log)")
 	vramMB := fs.Uint("vram-budget-mb", 1400, "Budget VRAM pour les experts MoE (Mo)")
-	cpuThreads := fs.Uint("threads", 8, "Nombre de threads CPU AVX2 pour les experts froids (8 cœurs physiques Ryzen 9)")
+	cpuThreads := fs.Uint("threads", 7, "Nombre de threads CPU AVX2 en décodage (7 sur Ryzen 9 5900HS)")
 
 	// Feature Flags (Section 15.5)
 	mvp := fs.Bool("mvp", false, "Mode MVP strict (V0.1)")
@@ -159,6 +160,7 @@ func runServe(args []string) {
 		DLLPath:      *dllPath,
 		LlamaDLLPath: *llamaDLL,
 		NGPULayers:   int32(*nGPULayers),
+		ContextSize:  uint32(*ctxSize),
 		VRAMBudgetMB: uint32(*vramMB),
 		CPUThreads:   uint32(*cpuThreads),
 		UseCUDA:      *useCUDA,
