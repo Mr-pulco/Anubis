@@ -102,6 +102,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("POST /v1/companion/tick", s.handleCompanionTick)
 	s.mux.HandleFunc("POST /v1/companion/widget", s.handleCompanionWidget)
+	s.mux.HandleFunc("GET /v1/agent/pending", s.handleAgentPending)
+	s.mux.HandleFunc("POST /v1/agent/approve", s.handleAgentApprove)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -151,6 +153,7 @@ type chatCompletionReq struct {
 	EnableThinking bool                 `json:"enable_thinking,omitempty"`
 	AutoRoute      bool                 `json:"auto_route,omitempty"`
 	AgentMode      bool                 `json:"agent_mode,omitempty"`
+	RequireConfirm bool                 `json:"require_confirm,omitempty"`
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -190,11 +193,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	msgs := make([]balance.Message, 0, len(req.Messages)+1)
 	sysContent := preset.SystemPrompt
 	if req.AgentMode && s.agentRunner != nil {
-		sysContent += s.agentRunner.SystemInstructions(preset.ToolsAndGrammar.AllowedTools)
+		sysContent += s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
 	}
 	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
 		if req.AgentMode && s.agentRunner != nil {
-			msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + s.agentRunner.SystemInstructions(preset.ToolsAndGrammar.AllowedTools)})
+			msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())})
 		} else {
 			msgs = append(msgs, req.Messages[0])
 		}
@@ -345,7 +348,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				executedNew = true
 
 				_ = emitPiece(fmt.Sprintf("\n\n> **[Agent · `%s`]**\n", tc.Name))
-				out := s.agentRunner.Execute(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools)
+				out := s.executeAgentTool(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm)
 				log.Printf("[Agent] tool=%s out_bytes=%d", tc.Name, len(out))
 				preview := out
 				if len(preview) > 600 {
@@ -377,12 +380,59 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Mode non-streaming
-	res, err := s.passeur.GenerateStream(r.Context(), promptTokens, formattedPrompt, preset, req.MaxTokens, nil)
-	if err != nil {
-		log.Printf("[Chat][ERR] %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+	// Mode non-streaming (supporte également le Mode Agent multi-étapes)
+	maxSteps := 1
+	if req.AgentMode && s.agentRunner != nil {
+		maxSteps = s.agentRunner.MaxSteps()
+	}
+	curMsgs := msgs
+	curPrompt := formattedPrompt
+	curToks := promptTokens
+	seenCalls := make(map[string]bool)
+	var res passeur.GenerateResult
+
+	for step := 0; step < maxSteps; step++ {
+		var err error
+		if step > 0 {
+			curToks = s.tokenizer.Encode(curPrompt)
+		}
+		res, err = s.passeur.GenerateStream(r.Context(), curToks, curPrompt, preset, req.MaxTokens, nil)
+		if err != nil {
+			log.Printf("[Chat][ERR] %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !req.AgentMode || s.agentRunner == nil {
+			break
+		}
+		calls := agent.ExtractToolCalls(res.Text)
+		if len(calls) == 0 {
+			break
+		}
+
+		var toolRespBuf strings.Builder
+		executedNew := false
+		for _, tc := range calls {
+			sigBytes, _ := json.Marshal(tc)
+			sig := string(sigBytes)
+			if seenCalls[sig] {
+				continue
+			}
+			seenCalls[sig] = true
+			executedNew = true
+			out := s.executeAgentTool(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm)
+			log.Printf("[Agent] tool=%s out_bytes=%d", tc.Name, len(out))
+			fmt.Fprintf(&toolRespBuf, "<tool_response name=%q>\n%s\n</tool_response>\n", tc.Name, out)
+		}
+		if !executedNew {
+			break
+		}
+		toolRespBuf.WriteString("\nTu as reçu le résultat de l'outil ci-dessus. Réponds maintenant directement à l'utilisateur sans rappeler le même outil.")
+		curMsgs = append(curMsgs,
+			balance.Message{Role: "assistant", Content: res.Text},
+			balance.Message{Role: "user", Content: toolRespBuf.String()},
+		)
+		curPrompt = formatChatML(curMsgs, req.EnableThinking)
 	}
 	s.recordMetricsAfterGen(res, compactMs, preset)
 	log.Printf("[Chat][JSON] preset=%s llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
@@ -837,6 +887,42 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		"title":  title,
 		"reason": reason,
 	})
+}
+
+func (s *Server) executeAgentTool(ctx context.Context, tc agent.ToolCall, allowed []string, requireConfirm bool) string {
+	approved := false
+	if requireConfirm && s.agentRunner.NeedsApproval(tc) {
+		if !s.agentRunner.RequestApproval(ctx, tc) {
+			return "Action refusée par l'utilisateur."
+		}
+		approved = true
+	}
+	return s.agentRunner.ExecuteApproved(ctx, tc, allowed, approved)
+}
+
+func (s *Server) handleAgentPending(w http.ResponseWriter, _ *http.Request) {
+	if s.agentRunner == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"pending": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pending": s.agentRunner.ListPending()})
+}
+
+func (s *Server) handleAgentApprove(w http.ResponseWriter, r *http.Request) {
+	if s.agentRunner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent indisponible"})
+		return
+	}
+	var req struct {
+		ID    string `json:"id"`
+		Allow bool   `json:"allow"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	ok := s.agentRunner.ResolveApproval(req.ID, req.Allow)
+	writeJSON(w, http.StatusOK, map[string]any{"resolved": ok})
 }
 
 func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {

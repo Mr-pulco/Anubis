@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,9 +27,20 @@ type Config struct {
 	MaxSteps  int
 }
 
+// PendingApproval représente une action en attente d'autorisation utilisateur.
+type PendingApproval struct {
+	ID      string `json:"id"`
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
+	ch      chan bool
+}
+
 // Runner exécute les outils locaux demandés par le modèle en respectant le workspace et le preset.
 type Runner struct {
-	cfg Config
+	cfg     Config
+	mu      sync.Mutex
+	pending map[string]*PendingApproval
+	seq     int64
 }
 
 func NewRunner(cfg Config) *Runner {
@@ -42,17 +54,112 @@ func NewRunner(cfg Config) *Runner {
 	if cfg.MaxSteps <= 0 {
 		cfg.MaxSteps = 8
 	}
-	return &Runner{cfg: cfg}
+	return &Runner{
+		cfg:     cfg,
+		pending: make(map[string]*PendingApproval),
+	}
 }
 
 func (r *Runner) MaxSteps() int {
 	return r.cfg.MaxSteps
 }
 
+func (r *Runner) AllowExec() bool {
+	return r.cfg.AllowExec
+}
+
+// NeedsApproval indique si un appel d'outil nécessite l'autorisation explicite de l'utilisateur.
+func (r *Runner) NeedsApproval(tc ToolCall) bool {
+	name := strings.ToLower(strings.TrimSpace(tc.Name))
+	if name == "write_file" || name == "run_command" {
+		return true
+	}
+	if name == "list_dir" || name == "read_file" || name == "grep" {
+		_, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
+		return err != nil
+	}
+	return true
+}
+
+// RequestApproval met l'action en attente et bloque jusqu'à décision de l'utilisateur (ou timeout/annulation).
+func (r *Runner) RequestApproval(ctx context.Context, tc ToolCall) bool {
+	summary := tc.Name
+	switch strings.ToLower(strings.TrimSpace(tc.Name)) {
+	case "run_command":
+		summary = "Exécuter commande : " + argStr(tc.Arguments, "command")
+	case "write_file":
+		summary = "Écrire fichier : " + argStr(tc.Arguments, "path")
+	default:
+		b, _ := json.Marshal(tc.Arguments)
+		summary = tc.Name + " " + string(b)
+	}
+
+	r.mu.Lock()
+	r.seq++
+	id := fmt.Sprintf("apr-%d-%d", time.Now().UnixNano(), r.seq)
+	pa := &PendingApproval{
+		ID:      id,
+		Tool:    tc.Name,
+		Summary: summary,
+		ch:      make(chan bool, 1),
+	}
+	r.pending[id] = pa
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		delete(r.pending, id)
+		r.mu.Unlock()
+	}()
+
+	select {
+	case allow := <-pa.ch:
+		return allow
+	case <-ctx.Done():
+		return false
+	case <-time.After(60 * time.Second):
+		return false
+	}
+}
+
+// ResolveApproval débloque une action en attente.
+func (r *Runner) ResolveApproval(id string, allow bool) bool {
+	r.mu.Lock()
+	pa, ok := r.pending[id]
+	if ok {
+		delete(r.pending, id)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case pa.ch <- allow:
+	default:
+	}
+	return true
+}
+
+// ListPending retourne les actions en attente d'autorisation.
+func (r *Runner) ListPending() []PendingApproval {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]PendingApproval, 0, len(r.pending))
+	for _, p := range r.pending {
+		out = append(out, PendingApproval{ID: p.ID, Tool: p.Tool, Summary: p.Summary})
+	}
+	return out
+}
+
 // SystemInstructions retourne les instructions d'outils injectées au modèle en mode Agent.
 func (r *Runner) SystemInstructions(allowedTools []string) string {
+	return r.SystemInstructionsWithExec(allowedTools, r.cfg.AllowExec)
+}
+
+// SystemInstructionsWithExec permet d'activer run_command en mode approbation interactive.
+func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec bool) string {
 	all := []string{"list_dir", "read_file", "grep", "write_file"}
-	if r.cfg.AllowExec {
+	if allowExec {
 		all = append(all, "run_command")
 	}
 
@@ -76,17 +183,17 @@ func (r *Runner) SystemInstructions(allowedTools []string) string {
 	var b strings.Builder
 	b.WriteString("\n\n[MODE AGENT ANUBIS]\n")
 	b.WriteString("Workspace: " + r.cfg.WorkDir + "\n")
-	b.WriteString("Tu peux agir directement avec des outils. Pour appeler un outil, écris EXACTEMENT:\n")
+	b.WriteString("Tu peux agir directement sur le PC avec des outils. Pour appeler un outil, écris EXACTEMENT:\n")
 	b.WriteString("<tool_call>{\"name\":\"NOM_OUTIL\",\"arguments\":{...}}</tool_call>\n")
 	b.WriteString("Outils autorisés: " + strings.Join(active, ", ") + ".\n")
 	b.WriteString("- list_dir: {\"path\":\".\"}\n")
 	b.WriteString("- read_file: {\"path\":\"fichier.go\", \"start_line\":1, \"end_line\":120}\n")
 	b.WriteString("- grep: {\"pattern\":\"mot\", \"path\":\".\"}\n")
 	b.WriteString("- write_file: {\"path\":\"fichier.txt\", \"content\":\"...\"}\n")
-	if r.cfg.AllowExec {
-		b.WriteString("- run_command: {\"command\":\"go test ./...\"}\n")
+	if allowExec {
+		b.WriteString("- run_command: {\"command\":\"New-Item -ItemType Directory -Path ...\"}\n")
 	}
-	b.WriteString("Attends <tool_response> avant de conclure. Si aucun outil n'est nécessaire, réponds directement.")
+	b.WriteString("N'invente jamais qu'une action est faite sans appeler l'outil et attendre <tool_response>.")
 	return b.String()
 }
 
@@ -189,8 +296,14 @@ func argInt(args map[string]any, key string, def int) int {
 	return def
 }
 
-// Execute exécute un ToolCall en vérifiant les droits du preset et retourne le résultat texte borné.
+// Execute exécute un ToolCall en respectant le sandbox workspace.
 func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string) string {
+	return r.ExecuteApproved(ctx, tc, allowedTools, false)
+}
+
+// ExecuteApproved exécute un ToolCall ; si approved == true (accord explicite utilisateur),
+// lève les restrictions de chemin/commande.
+func (r *Runner) ExecuteApproved(ctx context.Context, tc ToolCall, allowedTools []string, approved bool) string {
 	name := strings.ToLower(strings.TrimSpace(tc.Name))
 	if len(allowedTools) > 0 {
 		ok := false
@@ -207,7 +320,16 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 
 	switch name {
 	case "list_dir":
-		p, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
+		var p string
+		var err error
+		if approved {
+			p = filepath.Clean(argStr(tc.Arguments, "path"))
+			if p == "" || p == "." {
+				p = r.cfg.WorkDir
+			}
+		} else {
+			p, err = r.resolveReadPath(argStr(tc.Arguments, "path"))
+		}
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}
@@ -230,7 +352,13 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 		return strings.Join(out, "\n")
 
 	case "read_file":
-		p, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
+		var p string
+		var err error
+		if approved {
+			p = filepath.Clean(argStr(tc.Arguments, "path"))
+		} else {
+			p, err = r.resolveReadPath(argStr(tc.Arguments, "path"))
+		}
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}
@@ -261,7 +389,18 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 		return out.String()
 
 	case "write_file":
-		p, err := r.resolveSafePath(argStr(tc.Arguments, "path"))
+		var p string
+		var err error
+		if approved {
+			rawP := argStr(tc.Arguments, "path")
+			if filepath.IsAbs(rawP) {
+				p = filepath.Clean(rawP)
+			} else {
+				p = filepath.Clean(filepath.Join(r.cfg.WorkDir, rawP))
+			}
+		} else {
+			p, err = r.resolveSafePath(argStr(tc.Arguments, "path"))
+		}
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}
@@ -321,7 +460,7 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 		return strings.Join(hits, "\n")
 
 	case "run_command":
-		if !r.cfg.AllowExec {
+		if !r.cfg.AllowExec && !approved {
 			return "Erreur: run_command désactivé (lancer avec --agent-allow-exec)"
 		}
 		cmdText := argStr(tc.Arguments, "command")

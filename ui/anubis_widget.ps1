@@ -53,9 +53,6 @@ $xaml = @"
           <TranslateTransform x:Name="SpriteBounce" X="0" Y="0"/>
         </TransformGroup>
       </Grid.RenderTransform>
-      <Grid.Effect>
-        <DropShadowEffect BlurRadius="14" ShadowDepth="4" Opacity="0.7" Color="#000000"/>
-      </Grid.Effect>
       <Canvas x:Name="AnubisCanvas" Width="110" Height="138" SnapsToDevicePixels="True"
               RenderOptions.EdgeMode="Aliased" Background="#01000000">
 
@@ -351,7 +348,9 @@ $http.Timeout = [TimeSpan]::FromSeconds(45)
 $body = @{
     model = "anubis"
     stream = $false
-    preset = "anubis_voice"
+    preset_id = "anubis_voice"
+    agent_mode = $true
+    require_confirm = $true
     enable_thinking = $false
     messages = @(@{ role = "user"; content = $Question })
 } | ConvertTo-Json -Depth 4 -Compress
@@ -440,26 +439,33 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mQuit)
 $spriteHost.ContextMenu = $ctx
 
-# Animation articulee complete (jambes, bras, tete, machoire, clignement)
+# Animation articulee legere (faible empreinte CPU/GPU)
 $animTimer = New-Object System.Windows.Threading.DispatcherTimer
-$animTimer.Interval = [TimeSpan]::FromMilliseconds(40)
+$animTimer.Interval = [TimeSpan]::FromMilliseconds(220)
 $animTimer.Add_Tick({
-    $script:animPhase += 0.16
     $isWalking = ($script:targetLeft -ne $null -and -not $script:dragging -and $promptBox.Visibility -ne [System.Windows.Visibility]::Visible)
+    if ($isWalking -or $script:speaking) {
+        if ($animTimer.Interval.TotalMilliseconds -gt 130) { $animTimer.Interval = [TimeSpan]::FromMilliseconds(95) }
+        $script:animPhase += 0.34
+    } else {
+        if ($animTimer.Interval.TotalMilliseconds -lt 300) { $animTimer.Interval = [TimeSpan]::FromMilliseconds(360) }
+        $script:animPhase += 0.28
+    }
+
     if ($isWalking) {
         $dx = $script:targetLeft - $win.Left
         $dy = $script:targetTop  - $win.Top
         $dist = [Math]::Sqrt($dx*$dx + $dy*$dy)
-        if ($dist -lt 4.0) {
+        if ($dist -lt 5.0) {
             $script:targetLeft = $null
             $script:targetTop  = $null
             $isWalking = $false
         } else {
-            $step = 2.8
+            $step = 5.5
             $win.Left += ($dx / $dist) * $step
             $win.Top  += ($dy / $dist) * $step
             if ($dx -lt -1) { $spriteFlip.ScaleX = -1 } elseif ($dx -gt 1) { $spriteFlip.ScaleX = 1 }
-            $swing = [Math]::Sin($script:animPhase * 1.9)
+            $swing = [Math]::Sin($script:animPhase * 1.4)
             $legLeftRot.Angle  =  $swing * 22.0
             $legRightRot.Angle = -$swing * 22.0
             $armFrontRot.Angle =  $swing * 18.0
@@ -473,7 +479,7 @@ $animTimer.Add_Tick({
         $legLeftRot.Angle  = 0
         $legRightRot.Angle = 0
         if ($script:speaking) {
-            $t = $script:animPhase * 2.5
+            $t = $script:animPhase * 1.8
             $jawOffset.Y       = if ([Math]::Sin($t) -gt 0) { 2.8 } else { 0.0 }
             $headRot.Angle     = [Math]::Sin($t * 0.45) * 4.5
             $headBob.Y         = [Math]::Sin($t * 0.7) * 1.5
@@ -482,21 +488,67 @@ $animTimer.Add_Tick({
             $spriteBounce.Y    = -[Math]::Abs([Math]::Sin($t * 0.4)) * 2.5
         } else {
             $jawOffset.Y       = 0
-            $idle = [Math]::Sin($script:animPhase * 0.42)
-            $headRot.Angle     = $idle * 2.2
-            $headBob.Y         = $idle * 1.4
-            $armFrontRot.Angle = $idle * 4.5
-            $armBackRot.Angle  = -$idle * 4.5
-            $spriteBounce.Y    = $idle * 1.8
+            $idle = [Math]::Sin($script:animPhase * 0.55)
+            $headRot.Angle     = $idle * 2.0
+            $headBob.Y         = $idle * 1.2
+            $armFrontRot.Angle = $idle * 4.0
+            $armBackRot.Angle  = -$idle * 4.0
+            $spriteBounce.Y    = $idle * 1.5
         }
     }
-    if ($script:rng.Next(0, 120) -eq 1) {
+    if ($script:rng.Next(0, 35) -eq 1) {
         $eye.Height = 1.5
     } elseif ($eye.Height -lt 4.6) {
         $eye.Height = 4.6
     }
 })
 $animTimer.Start()
+
+# Verification des demandes d'autorisation Agent (quand Anubis veut agir sur le PC)
+$script:askingApproval = $false
+$script:seenApprovals = @{}
+$approvalTimer = New-Object System.Windows.Threading.DispatcherTimer
+$approvalTimer.Interval = [TimeSpan]::FromMilliseconds(350)
+$approvalTimer.Add_Tick({
+    if (-not $script:busy -or $script:askingApproval) { return }
+    $script:askingApproval = $true
+    $code = @'
+param($BaseUrl)
+Add-Type -AssemblyName System.Net.Http
+$http = New-Object System.Net.Http.HttpClient
+$http.Timeout = [TimeSpan]::FromSeconds(4)
+$raw = $http.GetStringAsync("$BaseUrl/v1/agent/pending").GetAwaiter().GetResult()
+$http.Dispose()
+return $raw
+'@
+    Start-BgTask $code @{ BaseUrl = $BaseUrl } {
+        param($res, $err)
+        if ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
+            try {
+                $d = ([string]$res[0]) | ConvertFrom-Json
+                foreach ($item in $d.pending) {
+                    if ($script:seenApprovals.ContainsKey($item.id)) { continue }
+                    $script:seenApprovals[$item.id] = $true
+                    $msg = "Anubis demande ton autorisation :`n`n$($item.summary)`n`nAutoriser cette action ?"
+                    $ans = [System.Windows.MessageBox]::Show($win, $msg, "Anubis - Autorisation requise", [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Question)
+                    $allow = ($ans -eq [System.Windows.MessageBoxResult]::Yes)
+                    $postCode = @'
+param($BaseUrl, $Id, $Allow)
+Add-Type -AssemblyName System.Net.Http
+$http = New-Object System.Net.Http.HttpClient
+$payload = @{ id = $Id; allow = $Allow } | ConvertTo-Json -Compress
+$content = New-Object System.Net.Http.StringContent($payload, [System.Text.Encoding]::UTF8, "application/json")
+$null = $http.PostAsync("$BaseUrl/v1/agent/approve", $content).GetAwaiter().GetResult()
+$http.Dispose()
+'@
+                    Start-BgTask $postCode @{ BaseUrl = $BaseUrl; Id = [string]$item.id; Allow = $allow } $null
+                }
+            } catch {}
+        }
+        $script:askingApproval = $false
+    }
+})
+$approvalTimer.Start()
 
 # Patrouille autonome sur le bureau toutes les 9-20 secondes
 $roamTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -524,15 +576,16 @@ $firstTimer.Add_Tick({
 $firstTimer.Start()
 
 $loopTimer = New-Object System.Windows.Threading.DispatcherTimer
-$loopTimer.Interval = [TimeSpan]::FromSeconds(7)
+$loopTimer.Interval = [TimeSpan]::FromSeconds(12)
 $loopTimer.Add_Tick({
-    $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(5, 11))
+    $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(12, 22))
     Invoke-CompanionTick $false
 })
 $loopTimer.Start()
 
 $win.Add_Closed({
     $animTimer.Stop()
+    $approvalTimer.Stop()
     $roamTimer.Stop()
     $firstTimer.Stop()
     $loopTimer.Stop()
