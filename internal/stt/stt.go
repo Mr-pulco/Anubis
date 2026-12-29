@@ -31,7 +31,11 @@ def decode_audio_16k(path):
             chunks.append(out_frame.to_ndarray()[0])
     if not chunks:
         return np.zeros((0,), dtype=np.float32)
-    return np.concatenate(chunks).astype(np.float32)
+    audio = np.concatenate(chunks).astype(np.float32)
+    peak = float(np.max(np.abs(audio))) if audio.size > 0 else 0.0
+    if 0.0005 < peak < 0.35:
+        audio = audio * (0.65 / peak)
+    return audio
 
 model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=4)
 sys.stdout.write(json.dumps({"ready": True}) + "\n")
@@ -46,10 +50,10 @@ for line in sys.stdin:
         path = req["path"]
         lang = req.get("lang", "fr")
         audio = decode_audio_16k(path)
-        if audio.size == 0:
+        if audio.size < 1600:
             sys.stdout.write(json.dumps({"text": ""}) + "\n")
         else:
-            segments, _ = model.transcribe(audio, language=lang, beam_size=1, vad_filter=True)
+            segments, _ = model.transcribe(audio, language=lang, beam_size=2, vad_filter=False, condition_on_previous_text=False)
             text = " ".join(s.text.strip() for s in segments).strip()
             sys.stdout.write(json.dumps({"text": text}) + "\n")
     except Exception as e:

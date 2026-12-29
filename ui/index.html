@@ -1376,8 +1376,11 @@
         <div class="hw-card">
           <div class="hw-row"><span class="hw-k">Voix TTS (Anubis)</span><span class="hw-v" id="voiceActiveName">—</span></div>
           <select id="voiceSelect" onchange="onVoiceSelectChange()" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-family:var(--mono); font-size:10.5px;"></select>
+          <div class="hw-row" style="margin-top:6px;"><span class="hw-k">Microphone (STT)</span><span class="hw-v" id="micActiveName">Défaut</span></div>
+          <select id="micSelect" onchange="onMicSelectChange()" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-family:var(--mono); font-size:10.5px;"></select>
         </div>`;
       populateVoiceSelect();
+      populateMicSelect();
     }
 
     function renderAgentTrace() {
@@ -1716,12 +1719,72 @@
     let micStream = null;
     let micChunks = [];
     let micRecording = false;
+    let selectedMicId = localStorage.getItem("anubis_mic_id") || "";
+    let micCtx = null;
+    let micMeterRaf = 0;
+
+    async function populateMicSelect() {
+      const sel = document.getElementById("micSelect");
+      const lbl = document.getElementById("micActiveName");
+      if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const mics = devs.filter(d => d.kind === "audioinput");
+        sel.innerHTML = `<option value="">Micro par défaut du système</option>` +
+          mics.map((m, i) => `<option value="${escapeHtml(m.deviceId)}" ${m.deviceId === selectedMicId ? "selected" : ""}>${escapeHtml(m.label || ("Microphone " + (i + 1)))}</option>`).join("");
+        const cur = mics.find(m => m.deviceId === selectedMicId);
+        if (lbl) lbl.textContent = cur && cur.label ? cur.label.slice(0, 22) : "Défaut";
+      } catch (_) {}
+    }
+
+    function onMicSelectChange() {
+      const sel = document.getElementById("micSelect");
+      if (!sel) return;
+      selectedMicId = sel.value;
+      localStorage.setItem("anubis_mic_id", selectedMicId);
+      populateMicSelect();
+    }
+
+    function stopMicMeter() {
+      if (micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = 0; }
+      if (micCtx) { try { micCtx.close(); } catch (_) {} micCtx = null; }
+    }
+
+    function startMicMeter(stream) {
+      stopMicMeter();
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        micCtx = new AC();
+        const src = micCtx.createMediaStreamSource(stream);
+        const an = micCtx.createAnalyser();
+        an.fftSize = 256;
+        src.connect(an);
+        const buf = new Uint8Array(an.frequencyBinCount);
+        const tick = () => {
+          if (!micRecording) return;
+          an.getByteTimeDomainData(buf);
+          let peak = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = Math.abs(buf[i] - 128) / 128;
+            if (v > peak) peak = v;
+          }
+          const bars = Math.min(8, Math.round(peak * 18));
+          const meter = "▮".repeat(bars) + "▯".repeat(8 - bars);
+          const st = document.getElementById("mascotState");
+          if (st) st.textContent = `ÉCOUTE ${meter}`;
+          micMeterRaf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (_) {}
+    }
 
     async function toggleMic(e) {
       if (e) e.stopPropagation();
       const btn = document.getElementById("btnMic");
       if (micRecording && micRecorder) {
         micRecording = false;
+        stopMicMeter();
         if (btn) { btn.classList.remove("listening"); btn.textContent = "Parler"; }
         setMascotState("prefill", "TRANSCRIT");
         try { micRecorder.stop(); } catch (_) {}
@@ -1733,7 +1796,14 @@
       }
       stopVoice();
       try {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const audioConstraints = {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        };
+        if (selectedMicId) audioConstraints.deviceId = { exact: selectedMicId };
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        populateMicSelect();
         const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
           ? "audio/webm;codecs=opus"
           : (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus") ? "audio/ogg;codecs=opus" : "");
@@ -1741,11 +1811,15 @@
         micRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
         micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
         micRecorder.onstop = async () => {
-          micStream.getTracks().forEach(t => t.stop());
-          micStream = null;
+          stopMicMeter();
+          if (micStream) {
+            micStream.getTracks().forEach(t => t.stop());
+            micStream = null;
+          }
           const blobType = micRecorder.mimeType || "audio/webm";
           const audioBlob = new Blob(micChunks, { type: blobType });
           if (audioBlob.size < 400) {
+            showMascotBubble("Audio trop court.", 2500);
             setMascotState("idle", "VEILLE");
             return;
           }
@@ -1760,7 +1834,7 @@
             if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
             const spoken = (data.text || "").trim();
             if (!spoken) {
-              showMascotBubble("Je n'ai rien entendu.", 2500);
+              showMascotBubble("Je n'ai rien entendu (vérifie le micro dans Config).", 3500);
               setMascotState("idle", "VEILLE");
               return;
             }
@@ -1777,10 +1851,11 @@
             setMascotState("error", "ERREUR");
           }
         };
-        micRecorder.start();
+        micRecorder.start(250);
         micRecording = true;
         if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
         setMascotState("listening", "ÉCOUTE");
+        startMicMeter(micStream);
         showMascotBubble("Je t'écoute... (clique sur Stop pour envoyer)", 6000);
       } catch (err) {
         showMascotBubble("Micro refusé : " + err.message, 4000);
