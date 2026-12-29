@@ -303,6 +303,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     /* --load-mode none : évite les page faults mmap et active le weight repacking AVX2 */
     mparams.load_mode = 0; /* LLAMA_LOAD_MODE_NONE */
     mparams.use_extra_bufts = true;
+    mparams.load_mtp = true; /* Charge la couche MTP blk.40.* (supprime les warnings unused tensor) */
 
     /* Mode -cmoe (CPU-MoE) : toutes les couches denses en VRAM (n_gpu_layers=-1),
        uniquement les tenseurs d'experts MoE (.ffn_*_exps.) sur CPU AVX2 ! */
@@ -341,7 +342,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_batch = 512;
     cparams.n_ubatch = 512;
     cparams.n_seq_max = 1;       /* -np 1 */
-    cparams.n_rs_seq = 4;        /* snapshots Gated DeltaNet pour autoriser rollback KV/GDN (CoW & spéculatif) */
+    cparams.n_rs_seq = 0;        /* --ctx-checkpoints 0 : zéro overhead de copie d'état GDN à chaque token */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
     cparams.n_threads_batch = 12;/* --threads-batch 12 pour prefill rapide */
     cparams.flash_attn_type = 1; /* -fa on */
@@ -349,11 +350,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.type_v = 8;          /* -ctv q8_0 */
     cparams.offload_kqv = true;
     cparams.op_offload = true;
-    /* Le Passeur : cache GPU natif pour les experts MoE chauds dans la VRAM restante (~450 Mo sur 4 Go) */
-    if (n_gpu_layers < 0) {
-        cparams.moe_cache_size = 450ULL * 1024ULL * 1024ULL;
-        cparams.moe_cache_cpu_share = 0.0f;
-    }
+    cparams.moe_cache_size = 0;  /* Désactivé : évite les uploads PCIe sur cache miss en 4 Go VRAM */
 
     g_llama.ctx = g_llama.init_from_model(g_llama.model, cparams);
     if (!g_llama.ctx) {
@@ -365,6 +362,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.n_vocab = g_llama.vocab_n_tokens ? g_llama.vocab_n_tokens(g_llama.vocab) : 32000;
     g_llama.eos_token = g_llama.vocab_eos ? g_llama.vocab_eos(g_llama.vocab) : 2;
     g_llama.n_past = 0;
+    g_llama.spec_disabled = (cparams.n_rs_seq == 0) ? 1 : 0;
     g_llama.prng = 0x51A7BEEFu;
     if (g_llama.batch_init) {
         g_llama.spec_batch = g_llama.batch_init(4, 0, 1);
