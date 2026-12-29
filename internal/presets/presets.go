@@ -61,7 +61,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 				RepeatPenalty: 1.08,
 			},
 			ToolsAndGrammar: engine.ToolsAndGrammarConfig{
-				AllowedTools: []string{"read_file", "run_tests", "grep"},
+				AllowedTools: []string{"list_dir", "read_file", "write_file", "grep", "run_command"},
 			},
 			Thinking: engine.ThinkingPolicy{
 				ThinkingBudgetTokens: 1024,
@@ -103,7 +103,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 				RepeatPenalty: 1.10,
 			},
 			ToolsAndGrammar: engine.ToolsAndGrammarConfig{
-				AllowedTools: []string{"inspect_logs", "packet_decode"},
+				AllowedTools: []string{"list_dir", "read_file", "grep"},
 			},
 			Thinking: engine.ThinkingPolicy{
 				ThinkingBudgetTokens: 2048,

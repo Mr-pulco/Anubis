@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"anubis/internal/agent"
 	"anubis/internal/balance"
 	"anubis/internal/bench"
 	"anubis/internal/embaumement"
@@ -78,6 +79,8 @@ func runServe(args []string) {
 	useCUDA := fs.Bool("use-cuda", true, "Activer le Driver CUDA réel (nvcuda.dll) pour le double buffering DMA")
 	dataDir := fs.String("data-dir", ".anubis_data", "Répertoire des archives ANUBIS01 et snapshots *.kvbin")
 	logFile := fs.String("log-file", "", "Fichier de logs lisible (par défaut <data-dir>/anubis.log)")
+	agentDir := fs.String("agent-dir", ".", "Répertoire de travail autorisé pour le Mode Agent")
+	agentAllowExec := fs.Bool("agent-allow-exec", true, "Autoriser l'outil run_command en Mode Agent")
 	vramMB := fs.Uint("vram-budget-mb", 1400, "Budget VRAM pour les experts MoE (Mo)")
 	cpuThreads := fs.Uint("threads", 7, "Nombre de threads CPU AVX2 en décodage (7 sur Ryzen 9 5900HS)")
 
@@ -227,6 +230,11 @@ func runServe(args []string) {
 
 	srv := server.New(comp, tok, kvStore, pas, pm, rec, tel, flags, modelName)
 	srv.SetLogHub(logHub)
+	srv.SetAgentRunner(agent.NewRunner(agent.Config{
+		WorkDir:   *agentDir,
+		AllowExec: *agentAllowExec,
+		MaxSteps:  8,
+	}))
 	log.Printf("[Anubis] Serveur prêt sur http://%s (Chat & UI: http://%s/ui | Logs: %s | DLL: %v | CUDA Driver: %v | llama.dll: %v | MVP: %v)",
 		*addr, *addr, resolvedLog, pas.UsingNativeDLL(), pas.UsingCUDADriver(), pas.UsingLlamaBackend(), flags.MVPMode)
 

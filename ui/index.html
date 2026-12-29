@@ -417,6 +417,7 @@
             <textarea id="promptInput" rows="2" placeholder="Message..."></textarea>
             <div class="composer-bar">
               <div class="composer-left">
+                <label class="toggle"><input type="checkbox" id="agentToggle" /> Mode Agent</label>
                 <label class="toggle"><input type="checkbox" id="thinkToggle" /> Réflexion</label>
                 <span id="liveNote" class="live-note">Prêt</span>
               </div>
@@ -795,6 +796,7 @@
             model: "anubis",
             stream: true,
             enable_thinking: document.getElementById("thinkToggle").checked,
+            agent_mode: document.getElementById("agentToggle").checked,
             messages
           })
         });

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"anubis/internal/agent"
 	"anubis/internal/balance"
 	"anubis/internal/embaumement"
 	"anubis/internal/engine"
@@ -29,6 +30,7 @@ type Server struct {
 	reclaimer   *reclaimer.Reclaimer
 	telemetry   *telemetry.Collector
 	logHub      *telemetry.LogHub
+	agentRunner *agent.Runner
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -66,6 +68,10 @@ func New(
 
 func (s *Server) SetLogHub(h *telemetry.LogHub) {
 	s.logHub = h
+}
+
+func (s *Server) SetAgentRunner(r *agent.Runner) {
+	s.agentRunner = r
 }
 
 func (s *Server) Handler() http.Handler {
@@ -132,6 +138,7 @@ type chatCompletionReq struct {
 	PresetID       string               `json:"preset_id,omitempty"`
 	EnableThinking bool                 `json:"enable_thinking,omitempty"`
 	AutoRoute      bool                 `json:"auto_route,omitempty"`
+	AgentMode      bool                 `json:"agent_mode,omitempty"`
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -167,10 +174,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		req.Tools = presets.PruneTools(req.Tools, preset.ToolsAndGrammar)
 	}
 
-	// Injection du system prompt du profil si absent
-	msgs := req.Messages
-	if preset.SystemPrompt != "" && (len(msgs) == 0 || msgs[0].Role != "system") {
-		msgs = append([]balance.Message{{Role: "system", Content: preset.SystemPrompt}}, msgs...)
+	// Injection du system prompt du profil (+ instructions outils si Mode Agent)
+	msgs := make([]balance.Message, 0, len(req.Messages)+1)
+	sysContent := preset.SystemPrompt
+	if req.AgentMode && s.agentRunner != nil {
+		sysContent += s.agentRunner.SystemInstructions(preset.ToolsAndGrammar.AllowedTools)
+	}
+	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+		if req.AgentMode && s.agentRunner != nil {
+			msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + s.agentRunner.SystemInstructions(preset.ToolsAndGrammar.AllowedTools)})
+		} else {
+			msgs = append(msgs, req.Messages[0])
+		}
+		msgs = append(msgs, req.Messages[1:]...)
+	} else {
+		if sysContent != "" {
+			msgs = append(msgs, balance.Message{Role: "system", Content: sysContent})
+		}
+		msgs = append(msgs, req.Messages...)
 	}
 
 	// La Balance : en mode MVP pur sans compaction si MVPMode && court, sinon pipeline BM25
@@ -227,15 +248,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			firstTokAt  time.Time
 			tokCount    int
 			lastTelPush time.Time
+			lastRes     passeur.GenerateResult
 		)
 
-		res, err := s.passeur.GenerateStream(r.Context(), promptTokens, formattedPrompt, preset, req.MaxTokens, func(piece string) error {
+		emitPiece := func(piece string) error {
 			tokCount++
 			now := time.Now()
 			if tokCount == 1 {
 				firstTokAt = now
 			}
-			// Mise à jour télémétrie LIVE pendant le décodage (toutes les 200 ms)
 			if tokCount == 1 || now.Sub(lastTelPush) >= 200*time.Millisecond {
 				lastTelPush = now
 				ttft := float64(firstTokAt.Sub(streamStart).Microseconds()) / 1000.0
@@ -251,7 +272,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					ts.DecodeTokPerS = liveTokS
 				})
 			}
-
 			chunk := map[string]any{
 				"id":      id,
 				"object":  "chat.completion.chunk",
@@ -265,31 +285,68 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				},
 			}
 			b, _ := json.Marshal(chunk)
-			_, wErr := fmt.Fprintf(w, "data: %s\n\n", b)
-			if wErr != nil {
+			if _, wErr := fmt.Fprintf(w, "data: %s\n\n", b); wErr != nil {
 				return wErr
 			}
 			flusher.Flush()
 			return nil
-		})
-		if err != nil {
-			if r.Context().Err() != nil {
-				log.Printf("[Chat][STOP] génération interrompue par l'utilisateur après %d tokens", tokCount)
+		}
+
+		maxSteps := 1
+		if req.AgentMode && s.agentRunner != nil {
+			maxSteps = s.agentRunner.MaxSteps()
+		}
+		curMsgs := msgs
+		curPrompt := formattedPrompt
+
+		for step := 0; step < maxSteps; step++ {
+			res, err := s.passeur.GenerateStream(r.Context(), promptTokens, curPrompt, preset, req.MaxTokens, emitPiece)
+			if err != nil {
+				if r.Context().Err() != nil {
+					log.Printf("[Chat][STOP] génération interrompue par l'utilisateur après %d tokens", tokCount)
+					return
+				}
+				_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
+				flusher.Flush()
 				return
 			}
-			_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
-			flusher.Flush()
-			return
+			lastRes = res
+
+			if !req.AgentMode || s.agentRunner == nil {
+				break
+			}
+			calls := agent.ExtractToolCalls(res.Text)
+			if len(calls) == 0 {
+				break
+			}
+
+			var toolRespBuf strings.Builder
+			for _, tc := range calls {
+				_ = emitPiece(fmt.Sprintf("\n\n> **[Agent · `%s`]**\n", tc.Name))
+				out := s.agentRunner.Execute(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools)
+				log.Printf("[Agent] tool=%s out_bytes=%d", tc.Name, len(out))
+				preview := out
+				if len(preview) > 600 {
+					preview = preview[:600] + "\n..."
+				}
+				_ = emitPiece("```\n" + preview + "\n```\n\n")
+				fmt.Fprintf(&toolRespBuf, "<tool_response name=%q>\n%s\n</tool_response>\n", tc.Name, out)
+			}
+
+			curMsgs = append(curMsgs,
+				balance.Message{Role: "assistant", Content: res.Text},
+				balance.Message{Role: "user", Content: toolRespBuf.String()},
+			)
+			curPrompt = formatChatML(curMsgs, req.EnableThinking)
 		}
 
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 		flusher.Flush()
 
-		s.recordMetricsAfterGen(res, compactMs, preset)
-		log.Printf("[Chat][SSE] preset=%s llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
-			preset.ID, s.passeur.UsingLlamaBackend(), res.PromptTokens, res.OutputTokens, res.TTFTMs, res.DecodeTokPerS, compactMs)
-		// Indexation asynchrone du tour en tâche de fond (Section 4.5)
-		s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
+		s.recordMetricsAfterGen(lastRes, compactMs, preset)
+		log.Printf("[Chat][SSE] preset=%s agent=%v llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
+			preset.ID, req.AgentMode, s.passeur.UsingLlamaBackend(), lastRes.PromptTokens, lastRes.OutputTokens, lastRes.TTFTMs, lastRes.DecodeTokPerS, compactMs)
+		s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+lastRes.Text)
 		return
 	}
 
