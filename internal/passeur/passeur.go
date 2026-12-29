@@ -358,11 +358,11 @@ func (p *Passeur) GenerateStream(
 	if maxTokens <= 0 {
 		maxTokens = preset.Thinking.MaxOutputTokens
 		if maxTokens <= 0 {
-			maxTokens = 512
+			maxTokens = 4096
 		}
 	}
-	if maxTokens > 2048 {
-		maxTokens = 2048
+	if maxTokens > 8192 {
+		maxTokens = 8192
 	}
 
 	topK := preset.ActiveExpertsTopK
