@@ -184,36 +184,82 @@
     .icon-btn.active { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
     .icon-btn.icon-only { padding: 5px 7px; }
 
-    /* === MASCOTTE ANUBIS PIXEL ART === */
-    .mascot-wrap {
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 2px 8px 2px 4px; border-radius: 8px;
-      background: var(--bg-card); border: 1px solid var(--border);
+    /* === MASCOTTE ANUBIS FLOTTANTE (PERSONNAGE COMPLET PIXEL ART) === */
+    .mascot-buddy {
+      position: fixed; right: 356px; bottom: 92px; z-index: 60;
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 6px 8px; border-radius: 12px;
+      background: rgba(18, 20, 24, 0.72); backdrop-filter: blur(6px);
+      border: 1px solid var(--border); box-shadow: var(--shadow);
+      cursor: grab; user-select: none; touch-action: none;
+      transition: border-color .2s ease, box-shadow .2s ease;
     }
-    .mascot { width: 26px; height: 26px; display: block; image-rendering: pixelated; transition: transform .2s ease; }
+    [data-theme="mist-light"] .mascot-buddy { background: rgba(242, 244, 247, 0.85); }
+    .mascot-buddy:hover { border-color: var(--border-strong); }
+    .mascot-buddy.dragging { cursor: grabbing; border-color: var(--accent); }
+    .mascot-buddy.minimized .mascot { width: 34px; height: 46px; }
+    .mascot { width: 76px; height: 104px; display: block; image-rendering: pixelated; transition: transform .2s ease, width .15s ease, height .15s ease; }
+    .mascot-bar { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: center; }
     .mascot-state {
-      font-family: var(--mono); font-size: 9.5px; letter-spacing: .7px;
-      text-transform: uppercase; color: var(--text-muted); min-width: 48px;
+      font-family: var(--mono); font-size: 9.5px; letter-spacing: .8px;
+      text-transform: uppercase; color: var(--text-soft);
     }
     .mascot .eye { fill: var(--accent); transition: fill .2s ease; }
+    .mascot .staff-glow { fill: #d4a843; opacity: .55; transition: fill .2s ease, opacity .2s ease; }
     .mascot .aura { fill: none; transition: fill .2s ease; }
     .mascot.state-idle { animation: anubis-bob 3.2s ease-in-out infinite; }
     .mascot.state-prefill { animation: anubis-think .9s ease-in-out infinite; }
-    .mascot.state-prefill .eye { fill: #38bdf8; }
+    .mascot.state-prefill .eye, .mascot.state-prefill .staff-glow { fill: #38bdf8; opacity: 1; }
     .mascot.state-generating { animation: anubis-talk .38s steps(2, end) infinite; }
-    .mascot.state-generating .eye { fill: #4ade80; }
+    .mascot.state-generating .eye, .mascot.state-generating .staff-glow { fill: #4ade80; opacity: 1; }
     .mascot.state-agent { animation: anubis-talk .34s steps(2, end) infinite; }
-    .mascot.state-agent .eye { fill: #c084fc; }
-    .mascot.state-agent .aura { fill: rgba(192, 132, 252, 0.25); }
+    .mascot.state-agent .eye, .mascot.state-agent .staff-glow { fill: #c084fc; opacity: 1; }
+    .mascot.state-agent .aura { fill: rgba(192, 132, 252, 0.14); }
     .mascot.state-hot { animation: anubis-shake .45s ease-in-out infinite; }
-    .mascot.state-hot .eye { fill: #fb923c; }
+    .mascot.state-hot .eye, .mascot.state-hot .staff-glow { fill: #fb923c; opacity: 1; }
     .mascot.state-stopped .eye { fill: var(--text-muted); }
     .mascot.state-error { animation: anubis-shake .3s ease-in-out 2; }
-    .mascot.state-error .eye { fill: #f87171; }
-    @keyframes anubis-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
-    @keyframes anubis-think { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-1px) scale(1.04); } }
-    @keyframes anubis-talk { 0% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
-    @keyframes anubis-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
+    .mascot.state-error .eye, .mascot.state-error .staff-glow { fill: #f87171; opacity: 1; }
+    @keyframes anubis-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+    @keyframes anubis-think { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-2px) scale(1.03); } }
+    @keyframes anubis-talk { 0% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+    @keyframes anubis-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+    /* === INSPECTEUR MULTI-ONGLETS === */
+    .insp-tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--bg-card);
+    }
+    .insp-tab {
+      border: 1px solid transparent; background: transparent; color: var(--text-soft);
+      font-family: var(--mono); font-size: 10.5px; padding: 6px 4px; border-radius: 7px;
+      cursor: pointer; text-align: center; transition: background .12s ease, color .12s ease, border-color .12s ease;
+    }
+    .insp-tab:hover { color: var(--text); background: var(--bg-hover); }
+    .insp-tab.active { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+    .insp-view { display: none; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
+    .insp-view.active { display: flex; }
+    .insp-pad { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .hw-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .hw-row { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); font-size: 11.5px; }
+    .hw-k { color: var(--text-muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; }
+    .hw-v { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .meter { width: 100%; height: 6px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+    .meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width .25s ease, background .25s ease; }
+    .agent-item {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-family: var(--mono); font-size: 11px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .agent-item .tool-name { color: var(--accent); font-weight: 600; }
+    .agent-item .tool-meta { color: var(--text-muted); font-size: 10px; word-break: break-all; }
+    .log-filter {
+      width: 100%; background: var(--bg-card); border: 1px solid var(--border); border-radius: 7px;
+      color: var(--text); padding: 5px 8px; font-family: var(--mono); font-size: 11px; outline: none; margin-bottom: 8px;
+    }
+    .log-filter:focus { border-color: var(--accent); }
 
     /* === MAIN BODY === */
     .main { display: flex; height: 100%; min-height: 0; overflow: hidden; }
@@ -449,35 +495,6 @@
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
         </button>
-        <div class="mascot-wrap" title="Mascotte Anubis">
-          <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-label="Mascotte Anubis">
-            <!-- Aura optionnelle -->
-            <rect class="aura" x="1" y="0" width="14" height="16" rx="2"/>
-            <!-- Oreilles pointues chacal -->
-            <rect x="3" y="0" width="2" height="5" fill="#181a1f"/>
-            <rect x="11" y="0" width="2" height="5" fill="#181a1f"/>
-            <rect x="4" y="1" width="1" height="3" fill="#d4a843"/>
-            <rect x="11" y="1" width="1" height="3" fill="#d4a843"/>
-            <!-- Crâne & joues -->
-            <rect x="3" y="5" width="10" height="6" fill="#1f232a"/>
-            <rect x="4" y="4" width="8" height="1" fill="#1f232a"/>
-            <!-- Bandeau or -->
-            <rect x="4" y="5" width="8" height="1" fill="#d4a843"/>
-            <!-- Yeux réactifs -->
-            <rect class="eye" x="5" y="7" width="2" height="2"/>
-            <rect class="eye" x="9" y="7" width="2" height="2"/>
-            <!-- Museau allongé -->
-            <rect x="5" y="10" width="6" height="3" fill="#14161a"/>
-            <rect x="7" y="10" width="2" height="1" fill="#2f3540"/>
-            <rect x="7" y="12" width="2" height="1" fill="#d4a843"/>
-            <!-- Collier égyptien -->
-            <rect x="2" y="13" width="12" height="2" fill="#d4a843"/>
-            <rect x="4" y="14" width="2" height="1" fill="#3b82f6"/>
-            <rect x="7" y="14" width="2" height="1" fill="#ef4444"/>
-            <rect x="10" y="14" width="2" height="1" fill="#3b82f6"/>
-          </svg>
-          <span id="mascotState" class="mascot-state">VEILLE</span>
-        </div>
         <span id="sseDot" class="brand-dot"></span>
         <span class="brand-name">ANUBIS</span>
         <span id="m_preset" class="brand-preset">—</span>
@@ -510,7 +527,11 @@
 
     <div id="mainGrid" class="main">
       <aside class="settings-pane">
-        <div class="panel" style="border-bottom:1px solid var(--border);">
+        <div class="panel">
+          <div class="panel-head"><span>Presets</span><span id="presetSwitchMs"></span></div>
+          <div id="presets" class="preset-list"></div>
+        </div>
+        <div class="panel" style="border-bottom:1px solid var(--border); padding: 10px 16px;">
           <div class="panel-head" style="margin-bottom:0;">
             <span>Paramètres</span>
             <span id="cfgPresetName" style="color:var(--accent)">—</span>
@@ -582,19 +603,131 @@
       </section>
 
       <aside class="inspector">
-        <div class="panel">
-          <div class="panel-head"><span>Presets</span><span id="presetSwitchMs"></span></div>
-          <div id="presets" class="preset-list"></div>
+        <div class="insp-tabs">
+          <button class="insp-tab active" data-insp="logs" onclick="switchInspector('logs')">Logs</button>
+          <button class="insp-tab" data-insp="hw" onclick="switchInspector('hw')">Télémétrie</button>
+          <button class="insp-tab" data-insp="agent" onclick="switchInspector('agent')">Agent</button>
+          <button class="insp-tab" data-insp="cfg" onclick="switchInspector('cfg')">Config</button>
         </div>
 
-        <div class="logs-panel">
-          <div class="panel-head">
-            <span>Logs</span>
-            <button class="copy-btn" onclick="refreshLogs()">Actualiser</button>
+        <div id="insp-logs" class="insp-view active">
+          <div class="logs-panel">
+            <div class="panel-head">
+              <span>Journal système</span>
+              <button class="copy-btn" onclick="refreshLogs()">Actualiser</button>
+            </div>
+            <input id="logFilter" class="log-filter" type="text" placeholder="Filtrer les logs..." oninput="renderFilteredLogs()" />
+            <pre id="logs">Chargement...</pre>
           </div>
-          <pre id="logs">Chargement...</pre>
+        </div>
+
+        <div id="insp-hw" class="insp-view">
+          <div class="insp-pad">
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">Débit live</span><span class="hw-v" id="hw_toks">0.0 tok/s</span></div>
+              <div class="hw-row"><span class="hw-k">Pic session</span><span class="hw-v" id="hw_peak">0.0 tok/s</span></div>
+              <div class="hw-row"><span class="hw-k">TTFT</span><span class="hw-v" id="hw_ttft">—</span></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">VRAM GPU</span><span class="hw-v" id="hw_vram">—</span></div>
+              <div class="meter"><div id="hw_vram_bar" class="meter-fill"></div></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">Température GPU</span><span class="hw-v" id="hw_gpu_temp">—</span></div>
+              <div class="meter"><div id="hw_gpu_bar" class="meter-fill"></div></div>
+              <div class="hw-row" style="margin-top:6px;"><span class="hw-k">Température CPU</span><span class="hw-v" id="hw_cpu_temp">—</span></div>
+              <div class="meter"><div id="hw_cpu_bar" class="meter-fill"></div></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">Preset actif</span><span class="hw-v" id="hw_preset">—</span></div>
+              <div class="hw-row"><span class="hw-k">Flux SSE</span><span class="hw-v" id="hw_sse">Connexion...</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="insp-agent" class="insp-view">
+          <div class="insp-pad">
+            <div class="panel-head" style="margin-bottom:0;">
+              <span>Trace Agent (<span id="agentCount">0</span>)</span>
+              <button class="copy-btn" onclick="exportSession()">Exporter JSON</button>
+            </div>
+            <div id="agentTrace" style="display:flex; flex-direction:column; gap:8px;">
+              <div style="font-size:12px; color:var(--text-muted);">Aucun appel d'outil dans cette session.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="insp-cfg" class="insp-view">
+          <div class="insp-pad" id="cfgSummary">
+            <div style="font-size:12px; color:var(--text-muted);">Chargement de la configuration...</div>
+          </div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- Personnage Anubis pixel-art déplaçable -->
+  <div id="anubisBuddy" class="mascot-buddy" title="Glisser pour déplacer · Double-clic pour réduire/agrandir">
+    <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 32 44" shape-rendering="crispEdges" aria-label="Personnage Anubis">
+      <!-- Aura agent -->
+      <rect class="aura" x="1" y="1" width="30" height="42" rx="3"/>
+      <!-- Sceptre Ouas doré (gauche) -->
+      <rect x="4" y="6" width="2" height="34" fill="#b78b28"/>
+      <rect x="3" y="5" width="4" height="2" fill="#d4a843"/>
+      <rect class="staff-glow" x="4" y="3" width="2" height="2"/>
+      <rect x="3" y="39" width="4" height="2" fill="#d4a843"/>
+      <!-- Oreilles pointues de chacal -->
+      <rect x="11" y="1" width="3" height="8" fill="#14161a"/>
+      <rect x="18" y="1" width="3" height="8" fill="#14161a"/>
+      <rect x="12" y="2" width="1" height="6" fill="#d4a843"/>
+      <rect x="19" y="2" width="1" height="6" fill="#d4a843"/>
+      <!-- Crâne & bandeau doré -->
+      <rect x="10" y="9" width="12" height="7" fill="#1f232a"/>
+      <rect x="11" y="8" width="10" height="1" fill="#1f232a"/>
+      <rect x="10" y="10" width="12" height="1" fill="#d4a843"/>
+      <!-- Yeux réactifs -->
+      <rect class="eye" x="12" y="12" width="2" height="2"/>
+      <rect class="eye" x="18" y="12" width="2" height="2"/>
+      <!-- Museau chacal -->
+      <rect x="12" y="15" width="8" height="3" fill="#14161a"/>
+      <rect x="15" y="15" width="2" height="1" fill="#2f3540"/>
+      <rect x="15" y="17" width="2" height="1" fill="#d4a843"/>
+      <!-- Coiffe Némès latérale -->
+      <rect x="9" y="11" width="2" height="8" fill="#252a34"/>
+      <rect x="21" y="11" width="2" height="8" fill="#252a34"/>
+      <rect x="9" y="13" width="2" height="1" fill="#d4a843"/>
+      <rect x="21" y="13" width="2" height="1" fill="#d4a843"/>
+      <!-- Torse & épaules -->
+      <rect x="9" y="18" width="14" height="9" fill="#1f232a"/>
+      <!-- Collier Ousekh égyptien -->
+      <rect x="9" y="18" width="14" height="3" fill="#d4a843"/>
+      <rect x="11" y="19" width="2" height="1" fill="#3b82f6"/>
+      <rect x="15" y="19" width="2" height="1" fill="#ef4444"/>
+      <rect x="19" y="19" width="2" height="1" fill="#3b82f6"/>
+      <!-- Bras gauche (tient le sceptre) -->
+      <rect x="6" y="19" width="3" height="6" fill="#1a1d24"/>
+      <rect x="4" y="23" width="3" height="2" fill="#d4a843"/>
+      <!-- Bras droit & Ankh -->
+      <rect x="23" y="19" width="3" height="7" fill="#1a1d24"/>
+      <rect x="23" y="24" width="3" height="1" fill="#d4a843"/>
+      <rect x="26" y="24" width="2" height="5" fill="#d4a843"/>
+      <rect x="25" y="26" width="4" height="1" fill="#d4a843"/>
+      <!-- Ceinture or & Pagne Chendjyt -->
+      <rect x="10" y="27" width="12" height="2" fill="#d4a843"/>
+      <rect x="15" y="27" width="2" height="2" fill="#3b82f6"/>
+      <rect x="10" y="29" width="12" height="6" fill="#cbd5e1"/>
+      <rect x="14" y="29" width="4" height="7" fill="#d4a843"/>
+      <rect x="15" y="30" width="2" height="5" fill="#1f232a"/>
+      <!-- Jambes & sandales -->
+      <rect x="11" y="35" width="3" height="6" fill="#1a1d24"/>
+      <rect x="18" y="35" width="3" height="6" fill="#1a1d24"/>
+      <rect x="10" y="41" width="4" height="2" fill="#d4a843"/>
+      <rect x="18" y="41" width="4" height="2" fill="#d4a843"/>
+      <!-- Socle ombre -->
+      <rect x="7" y="43" width="18" height="1" fill="rgba(0,0,0,0.35)"/>
+    </svg>
+    <div class="mascot-bar">
+      <span id="mascotState" class="mascot-state">VEILLE</span>
     </div>
   </div>
 
@@ -926,6 +1059,7 @@
       messages = [];
       document.getElementById("chatFeed").innerHTML = `<div id="welcome" class="welcome"><h2>Anubis</h2><p>Nouvelle conversation prête.</p></div>`;
       document.getElementById("liveNote").textContent = "Prêt";
+      renderAgentTrace();
     }
 
     async function sendChat() {
@@ -1023,6 +1157,7 @@
         }
         abortCtrl = null;
         setGenerating(false);
+        renderAgentTrace();
         refreshLogs();
       }
     }
@@ -1098,6 +1233,71 @@
       updateSliderLabel("cfgMaxTok", "valMaxTok", 0);
       updateSliderLabel("cfgThreads", "valThreads", 0);
       updateSliderLabel("cfgCtx", "valCtx", 0);
+      renderConfigSummary(p);
+    }
+
+    function switchInspector(tab) {
+      localStorage.setItem("anubis_insp_tab", tab);
+      document.querySelectorAll(".insp-tab").forEach(b => b.classList.toggle("active", b.dataset.insp === tab));
+      document.querySelectorAll(".insp-view").forEach(v => v.classList.toggle("active", v.id === "insp-" + tab));
+      if (tab === "agent") renderAgentTrace();
+    }
+    switchInspector(localStorage.getItem("anubis_insp_tab") || "logs");
+
+    function renderConfigSummary(p) {
+      const el = document.getElementById("cfgSummary");
+      if (!el || !p) return;
+      el.innerHTML = `
+        <div class="hw-card">
+          <div class="hw-row"><span class="hw-k">Preset</span><span class="hw-v">${escapeHtml(p.name)} (${escapeHtml(p.id)})</span></div>
+          <div class="hw-row"><span class="hw-k">Profil thermique</span><span class="hw-v">${escapeHtml(p.thermal.power_profile)}</span></div>
+          <div class="hw-row"><span class="hw-k">Experts actifs (K)</span><span class="hw-v">${p.active_experts_top_k}</span></div>
+          <div class="hw-row"><span class="hw-k">Budget VRAM Experts</span><span class="hw-v">${p.expert_vram_budget_mb} MB</span></div>
+        </div>
+        <div class="hw-card">
+          <div class="hw-row"><span class="hw-k">Threads CPU max</span><span class="hw-v">${p.thermal.max_cpu_threads}</span></div>
+          <div class="hw-row"><span class="hw-k">Contexte max</span><span class="hw-v">${p.compactor.max_context_tokens} toks</span></div>
+          <div class="hw-row"><span class="hw-k">Output max</span><span class="hw-v">${p.thinking.max_output_tokens} toks</span></div>
+        </div>
+        <div class="hw-card">
+          <div class="hw-row"><span class="hw-k">Température</span><span class="hw-v">${p.sampling.temperature}</span></div>
+          <div class="hw-row"><span class="hw-k">Top-P</span><span class="hw-v">${p.sampling.top_p}</span></div>
+          <div class="hw-row"><span class="hw-k">Repeat Penalty</span><span class="hw-v">${p.sampling.repeat_penalty}</span></div>
+        </div>`;
+    }
+
+    function renderAgentTrace() {
+      const trace = [];
+      const re = />\s*\*\*\[Agent\s*·\s*`([^`]+)`\]\*\*/g;
+      messages.forEach((m, idx) => {
+        if (m.role !== "assistant" || !m.content) return;
+        let match;
+        while ((match = re.exec(m.content)) !== null) {
+          trace.push({ msgIdx: idx + 1, tool: match[1] });
+        }
+      });
+      const countEl = document.getElementById("agentCount");
+      const box = document.getElementById("agentTrace");
+      if (countEl) countEl.textContent = String(trace.length);
+      if (!box) return;
+      if (trace.length === 0) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">Aucun appel d'outil dans cette session.</div>`;
+        return;
+      }
+      box.innerHTML = trace.map((t, i) => `
+        <div class="agent-item">
+          <div class="tool-name">#${i + 1} · ${escapeHtml(t.tool)}</div>
+          <div class="tool-meta">Message #${t.msgIdx}</div>
+        </div>`).join("");
+    }
+
+    function exportSession() {
+      const blob = new Blob([JSON.stringify({ preset: activePreset, messages }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `anubis-session-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
     }
 
     async function saveSettings() {
@@ -1138,13 +1338,25 @@
       refreshLogs();
     }
 
+    let rawLogsCache = "";
+    function renderFilteredLogs() {
+      const el = document.getElementById("logs");
+      const q = (document.getElementById("logFilter")?.value || "").trim().toLowerCase();
+      if (!q) {
+        el.textContent = rawLogsCache || "(aucun log)";
+      } else {
+        const lines = rawLogsCache.split("\n").filter(l => l.toLowerCase().includes(q));
+        el.textContent = lines.join("\n") || "(aucune correspondance)";
+      }
+      el.scrollTop = el.scrollHeight;
+    }
+
     async function refreshLogs() {
       try {
         const res = await fetch("/v1/logs");
         const txt = await res.text();
-        const el = document.getElementById("logs");
-        el.textContent = txt.trim() || "(aucun log)";
-        el.scrollTop = el.scrollHeight;
+        rawLogsCache = txt.trim();
+        renderFilteredLogs();
       } catch (_) {}
     }
 
@@ -1156,31 +1368,60 @@
       return "temp-cool";
     }
 
+    let peakTokS = 0;
     function connectTelemetry() {
       const es = new EventSource("/v1/telemetry/stream");
-      es.onopen = () => { if (!abortCtrl) document.getElementById("sseDot").className = "brand-dot ok"; };
-      es.onerror = () => { document.getElementById("sseDot").className = "brand-dot"; };
+      es.onopen = () => {
+        if (!abortCtrl) document.getElementById("sseDot").className = "brand-dot ok";
+        const sEl = document.getElementById("hw_sse");
+        if (sEl) sEl.textContent = "Connecté";
+      };
+      es.onerror = () => {
+        document.getElementById("sseDot").className = "brand-dot";
+        const sEl = document.getElementById("hw_sse");
+        if (sEl) sEl.textContent = "Déconnecté";
+      };
       es.onmessage = (ev) => {
         const s = JSON.parse(ev.data);
-        if (!abortCtrl && s.decode_tok_per_s > 0) {
-          document.getElementById("m_toks").textContent = `${s.decode_tok_per_s.toFixed(1)} tok/s`;
-          updateSpark(s.decode_tok_per_s);
+        const tok = s.decode_tok_per_s || 0;
+        if (tok > peakTokS) peakTokS = tok;
+        if (!abortCtrl && tok > 0) {
+          document.getElementById("m_toks").textContent = `${tok.toFixed(1)} tok/s`;
+          updateSpark(tok);
         }
-        if (s.ttft_ms > 0) document.getElementById("m_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
+        document.getElementById("hw_toks").textContent = `${tok.toFixed(1)} tok/s`;
+        document.getElementById("hw_peak").textContent = `${peakTokS.toFixed(1)} tok/s`;
+        if (s.ttft_ms > 0) {
+          document.getElementById("m_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
+          document.getElementById("hw_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
+        }
+        const vramUsed = s.vram_used_mb || 0;
         const vramTot = s.vram_total_mb > 0 ? s.vram_total_mb : (s.vram_budget_mb || 0);
-        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)}/${vramTot.toFixed(0)}M`;
+        document.getElementById("m_vram").textContent = `${vramUsed.toFixed(0)}/${vramTot.toFixed(0)}M`;
+        document.getElementById("hw_vram").textContent = `${vramUsed.toFixed(0)} / ${vramTot.toFixed(0)} MB`;
+        const vramPct = vramTot > 0 ? Math.min(100, (vramUsed / vramTot) * 100) : 0;
+        document.getElementById("hw_vram_bar").style.width = `${vramPct.toFixed(1)}%`;
 
         const gEl = document.getElementById("m_temp_gpu");
         const g = s.gpu_temp_c || 0;
         gEl.textContent = g > 0 ? `${g.toFixed(0)}°C` : "—";
         gEl.className = "v " + tempClass(g, 65, 78, 85);
+        const hgEl = document.getElementById("hw_gpu_temp");
+        hgEl.textContent = g > 0 ? `${g.toFixed(0)} °C` : "—";
+        hgEl.className = "hw-v " + tempClass(g, 65, 78, 85);
+        document.getElementById("hw_gpu_bar").style.width = `${Math.min(100, g).toFixed(0)}%`;
 
         const cEl = document.getElementById("m_temp_cpu");
         const c = s.cpu_temp_c || 0;
         cEl.textContent = c > 0 ? `${c.toFixed(0)}°C` : "—";
         cEl.className = "v " + tempClass(c, 70, 84, 92);
+        const hcEl = document.getElementById("hw_cpu_temp");
+        hcEl.textContent = c > 0 ? `${c.toFixed(0)} °C` : "—";
+        hcEl.className = "hw-v " + tempClass(c, 70, 84, 92);
+        document.getElementById("hw_cpu_bar").style.width = `${Math.min(100, c).toFixed(0)}%`;
 
         document.getElementById("m_preset").textContent = s.active_preset || "—";
+        document.getElementById("hw_preset").textContent = s.active_preset || "—";
 
         if (!abortCtrl && mascotManualState !== "error") {
           if (g >= 83 || c >= 90) {
@@ -1191,6 +1432,54 @@
         }
       };
     }
+
+    // === PERSONNAGE ANUBIS DÉPLAÇABLE ===
+    (function initMascotDrag() {
+      const buddy = document.getElementById("anubisBuddy");
+      if (!buddy) return;
+      try {
+        const saved = JSON.parse(localStorage.getItem("anubis_mascot_pos") || "null");
+        if (saved && typeof saved.x === "number" && typeof saved.y === "number") {
+          buddy.style.left = Math.max(8, Math.min(window.innerWidth - 96, saved.x)) + "px";
+          buddy.style.top = Math.max(56, Math.min(window.innerHeight - 130, saved.y)) + "px";
+          buddy.style.right = "auto";
+          buddy.style.bottom = "auto";
+        }
+      } catch (_) {}
+
+      let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
+      buddy.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        buddy.classList.add("dragging");
+        buddy.setPointerCapture(e.pointerId);
+        const r = buddy.getBoundingClientRect();
+        origX = r.left; origY = r.top;
+        startX = e.clientX; startY = e.clientY;
+        buddy.style.left = origX + "px";
+        buddy.style.top = origY + "px";
+        buddy.style.right = "auto";
+        buddy.style.bottom = "auto";
+      });
+      buddy.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const maxX = window.innerWidth - buddy.offsetWidth - 6;
+        const maxY = window.innerHeight - buddy.offsetHeight - 6;
+        const nx = Math.max(6, Math.min(maxX, origX + (e.clientX - startX)));
+        const ny = Math.max(52, Math.min(maxY, origY + (e.clientY - startY)));
+        buddy.style.left = nx + "px";
+        buddy.style.top = ny + "px";
+      });
+      const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        buddy.classList.remove("dragging");
+        const r = buddy.getBoundingClientRect();
+        localStorage.setItem("anubis_mascot_pos", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
+      };
+      buddy.addEventListener("pointerup", stopDrag);
+      buddy.addEventListener("pointercancel", stopDrag);
+      buddy.addEventListener("dblclick", () => buddy.classList.toggle("minimized"));
+    })();
 
     loadPresets();
     connectTelemetry();
