@@ -439,6 +439,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		preset.ID, s.passeur.UsingLlamaBackend(), res.PromptTokens, res.OutputTokens, res.TTFTMs, res.DecodeTokPerS, compactMs)
 	s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
 
+	cleanOut := stripAgentMarkup(res.Text)
+	if cleanOut == "" {
+		cleanOut = res.Text
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":      id,
 		"object":  "chat.completion",
@@ -449,7 +454,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				"index": 0,
 				"message": map[string]string{
 					"role":    "assistant",
-					"content": res.Text,
+					"content": cleanOut,
 				},
 				"finish_reason": "stop",
 			},
@@ -465,6 +470,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			"compact_ms":       compactMs,
 		},
 	})
+}
+
+func stripAgentMarkup(s string) string {
+	for _, tag := range [][2]string{{"<tool_call>", "</tool_call>"}, {"<tool_response>", "</tool_response>"}} {
+		for {
+			start := strings.Index(s, tag[0])
+			if start == -1 {
+				break
+			}
+			end := strings.Index(s[start:], tag[1])
+			if end == -1 {
+				s = s[:start]
+				break
+			}
+			s = s[:start] + s[start+end+len(tag[1]):]
+		}
+	}
+	return strings.TrimSpace(s)
 }
 
 func (s *Server) formatPrompt(msgs []balance.Message, enableThinking bool) string {

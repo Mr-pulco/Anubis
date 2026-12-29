@@ -183,7 +183,8 @@ func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec boo
 	var b strings.Builder
 	b.WriteString("\n\n[MODE AGENT ANUBIS]\n")
 	b.WriteString("Workspace: " + r.cfg.WorkDir + "\n")
-	b.WriteString("Tu peux agir directement sur le PC avec des outils. Pour appeler un outil, écris EXACTEMENT:\n")
+	b.WriteString("Pour une simple discussion ou question sans action sur un fichier/PC, N'UTILISE PAS d'outil et réponds directement.\n")
+	b.WriteString("Si et seulement si une action réelle sur le PC est demandée, écris UNIQUEMENT du JSON strict valide :\n")
 	b.WriteString("<tool_call>{\"name\":\"NOM_OUTIL\",\"arguments\":{...}}</tool_call>\n")
 	b.WriteString("Outils autorisés: " + strings.Join(active, ", ") + ".\n")
 	b.WriteString("- list_dir: {\"path\":\".\"}\n")
@@ -193,7 +194,7 @@ func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec boo
 	if allowExec {
 		b.WriteString("- run_command: {\"command\":\"New-Item -ItemType Directory -Path ...\"}\n")
 	}
-	b.WriteString("N'invente jamais qu'une action est faite sans appeler l'outil et attendre <tool_response>.")
+	b.WriteString("Arrête-toi après </tool_call>. N'écris JAMAIS <tool_response> toi-même et n'invente jamais qu'une action est faite sans réponse réelle.")
 	return b.String()
 }
 
