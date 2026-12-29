@@ -48,7 +48,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			ID:                 "code_go",
 			Name:               "Code Go / Systèmes",
 			Description:        "Optimisé Go, C/CUDA, PowerShell bas-niveau. Basse température, experts code préchauffés.",
-			SystemPrompt:       "Tu es un développeur Go/C bas-niveau. Réponds de façon directe, concise et compilable. Pour une salutation ou question simple, réponds en une phrase courte sans blabla.",
+			SystemPrompt:       "Tu es un développeur Go/C bas-niveau. Réponds de façon directe, concise et compilable. Écris du code propre sans commenter chaque ligne, sans pseudo-code et sans balises de référence. Pour une salutation ou question simple, réponds en une phrase courte.",
 			PreheatProfile:     "code_go",
 			PinnedExperts:      buildExpertRange(40, 8, 0, 96),
 			ActiveExpertsTopK:  2,
