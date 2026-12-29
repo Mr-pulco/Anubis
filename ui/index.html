@@ -3,42 +3,50 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Anubis — Console d'Inférence</title>
+  <title>Anubis — Chat &amp; Console d'Inférence</title>
   <style>
-    :root { --bg: #0c0e12; --panel: #151922; --border: #252c3b; --fg: #e2e8f0; --muted: #8b95a5; --accent: #d4a017; --ok: #22c55e; --warn: #ef4444; }
+    :root { --bg: #0c0e12; --panel: #151922; --border: #252c3b; --fg: #e2e8f0; --muted: #8b95a5; --accent: #d4a017; --ok: #22c55e; --user: #1b2434; --bot: #12161f; }
     * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
     h1 { margin: 0; font-size: 18px; color: var(--accent); letter-spacing: 1px; }
     .sub { color: var(--muted); font-size: 12px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
-    .preset-btn { width: 100%; text-align: left; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; cursor: pointer; }
+    .layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 14px; }
+    .chat-box { height: 420px; overflow-y: auto; background: #0f1218; border: 1px solid var(--border); border-radius: 4px; padding: 10px; margin-bottom: 10px; }
+    .msg { padding: 8px 10px; border-radius: 4px; margin-bottom: 8px; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; }
+    .msg.user { background: var(--user); border-left: 3px solid var(--accent); }
+    .msg.assistant { background: var(--bot); border-left: 3px solid var(--ok); }
+    .msg .role { font-size: 10px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+    .preset-btn { width: 100%; text-align: left; background: #10131a; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; cursor: pointer; }
     .preset-btn:hover { border-color: var(--accent); }
     .preset-btn.active { border-color: var(--accent); background: #1f1b10; }
-    .preset-title { font-weight: bold; font-size: 13px; color: var(--accent); }
-    .preset-desc { font-size: 11px; color: var(--muted); margin-top: 4px; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .preset-title { font-weight: bold; font-size: 12px; color: var(--accent); }
+    .preset-desc { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
     .metric { background: #10131a; border: 1px solid var(--border); padding: 8px; border-radius: 4px; }
     .metric .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
-    .metric .v { font-size: 15px; font-weight: bold; margin-top: 3px; }
-    .row { display: flex; gap: 8px; margin-top: 8px; }
-    input[type="text"] { flex: 1; background: #10131a; border: 1px solid var(--border); color: var(--fg); padding: 8px; border-radius: 4px; }
+    .metric .v { font-size: 14px; font-weight: bold; margin-top: 3px; }
+    .row { display: flex; gap: 8px; }
+    textarea, input[type="text"] { flex: 1; background: #10131a; border: 1px solid var(--border); color: var(--fg); padding: 8px; border-radius: 4px; font-size: 13px; }
     button.act { background: var(--accent); color: #0c0e12; border: none; padding: 8px 14px; font-weight: bold; border-radius: 4px; cursor: pointer; }
-    #log { margin-top: 10px; font-size: 11px; color: var(--ok); min-height: 18px; }
+    button.sec { background: #232a38; color: var(--fg); border: 1px solid var(--border); padding: 8px 12px; border-radius: 4px; cursor: pointer; }
+    pre#logs { background: #0a0c10; border: 1px solid var(--border); padding: 8px; height: 210px; overflow-y: auto; font-size: 11px; color: #cbd5e1; margin: 8px 0 0 0; white-space: pre-wrap; }
+    #status_bar { margin-top: 6px; font-size: 11px; color: var(--ok); min-height: 16px; }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>ANUBIS — MOTEUR HYBRIDE</h1>
-      <div class="sub">La Balance (BM25) · L'Embaumement (KV/GDN) · Le Passeur (CUDA/AVX2)</div>
+      <div class="sub">Chat OpenAI-compat · La Balance (BM25) · L'Embaumement (KV/GDN) · Le Passeur (CUDA/AVX2)</div>
     </div>
     <div id="status" class="sub">SSE: connexion...</div>
   </header>
 
-  <section class="card" style="margin-bottom:16px;">
-    <div class="sub" style="margin-bottom:8px;">TÉLÉMÉTRIE TEMPS RÉEL (/v1/telemetry/stream)</div>
+  <section class="card">
     <div class="metrics">
       <div class="metric"><div class="k">Profil actif</div><div class="v" id="m_preset">—</div></div>
       <div class="metric"><div class="k">Decode tok/s</div><div class="v" id="m_toks">0.0</div></div>
@@ -51,40 +59,139 @@
     </div>
   </section>
 
-  <section class="card" style="margin-bottom:16px;">
-    <div class="sub" style="margin-bottom:8px;">CALIBRATION PRESETS (Bascule Atomique)</div>
-    <div id="presets" class="grid"></div>
-  </section>
-
-  <section class="card">
-    <div class="sub">PRÉCHAUFFAGE DÉTERMINISTE D'EXPERTS (free_text · debounce 400 ms)</div>
-    <div class="row">
-      <input id="freeText" type="text" placeholder="Ex: analyse paquet tcp wireshark cve-2025 ou kernel cuda sm_86..." />
-      <button class="act" onclick="sendPreheat()">Préchauffer</button>
+  <div class="layout">
+    <div>
+      <section class="card">
+        <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div class="sub">CHAT DIRECT (POST /v1/chat/completions · SSE)</div>
+          <button class="sec" onclick="clearChat()">Effacer</button>
+        </div>
+        <div id="chatBox" class="chat-box"></div>
+        <div class="row">
+          <textarea id="promptInput" rows="2" placeholder="Pose ta question à Qwen / Anubis... (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"></textarea>
+          <button class="act" id="sendBtn" onclick="sendChat()">Envoyer</button>
+        </div>
+        <div id="status_bar"></div>
+      </section>
     </div>
-    <div id="log"></div>
-  </section>
+
+    <div>
+      <section class="card">
+        <div class="sub" style="margin-bottom:8px;">CALIBRATION PRESETS (Bascule Atomique)</div>
+        <div id="presets" class="grid"></div>
+      </section>
+
+      <section class="card">
+        <div class="sub">PRÉCHAUFFAGE D'EXPERTS (free_text · debounce 400 ms)</div>
+        <div class="row" style="margin-top:6px;">
+          <input id="freeText" type="text" placeholder="Ex: kernel cuda sm_86, wireshark cve-2025..." />
+          <button class="act" onclick="sendPreheat()">Préchauffer</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row" style="justify-content:space-between; align-items:center;">
+          <div class="sub">LOGS LISIBLES EN DIRECT (/v1/logs)</div>
+          <button class="sec" onclick="refreshLogs()">Rafraîchir</button>
+        </div>
+        <pre id="logs">Chargement des logs...</pre>
+      </section>
+    </div>
+  </div>
 
   <script>
     let activePreset = "";
     let debounceTimer = null;
+    let messages = [];
+
+    function appendMsg(role, content) {
+      const box = document.getElementById("chatBox");
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.innerHTML = `<div class="role">${role}</div><div class="body"></div>`;
+      div.querySelector(".body").textContent = content;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+      return div.querySelector(".body");
+    }
+
+    function clearChat() {
+      messages = [];
+      document.getElementById("chatBox").innerHTML = "";
+    }
+
+    async function sendChat() {
+      const input = document.getElementById("promptInput");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      document.getElementById("sendBtn").disabled = true;
+      document.getElementById("status_bar").textContent = "Génération en cours...";
+
+      messages.push({ role: "user", content: text });
+      appendMsg("user", text);
+      const botBody = appendMsg("assistant", "");
+
+      let fullReply = "";
+      try {
+        const res = await fetch("/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "anubis", stream: true, messages })
+        });
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const payload = line.slice(6).trim();
+            if (payload === "[DONE]") continue;
+            try {
+              const obj = JSON.parse(payload);
+              const piece = obj.choices?.[0]?.delta?.content || "";
+              if (piece) {
+                fullReply += piece;
+                botBody.textContent = fullReply;
+                const box = document.getElementById("chatBox");
+                box.scrollTop = box.scrollHeight;
+              }
+            } catch (_) {}
+          }
+        }
+        messages.push({ role: "assistant", content: fullReply });
+        document.getElementById("status_bar").textContent = "Réponse terminée.";
+      } catch (e) {
+        botBody.textContent = "[Erreur] " + e.message;
+      } finally {
+        document.getElementById("sendBtn").disabled = false;
+        refreshLogs();
+      }
+    }
+
+    document.getElementById("promptInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChat();
+      }
+    });
 
     async function loadPresets() {
       const res = await fetch("/v1/presets");
       const data = await res.json();
       activePreset = data.active;
-      renderPresets(data.presets || []);
-    }
-
-    function renderPresets(list) {
       const el = document.getElementById("presets");
       el.innerHTML = "";
-      list.forEach(p => {
+      (data.presets || []).forEach(p => {
         const btn = document.createElement("button");
         btn.className = "preset-btn" + (p.id === activePreset ? " active" : "");
-        btn.innerHTML = `<div class="preset-title">${p.name} (${p.id})</div>
-          <div class="preset-desc">${p.description}</div>
-          <div class="preset-desc">Top-K:${p.active_experts_top_k} · VRAM:${p.expert_vram_budget_mb} Mo · Power:${p.thermal.power_profile}</div>`;
+        btn.innerHTML = `<div class="preset-title">${p.name}</div>
+          <div class="preset-desc">Top-K:${p.active_experts_top_k} · VRAM:${p.expert_vram_budget_mb} Mo · ${p.thermal.power_profile}</div>`;
         btn.onclick = () => activatePreset(p.id);
         el.appendChild(btn);
       });
@@ -97,8 +204,9 @@
         body: JSON.stringify({ preset_id: id })
       });
       const out = await res.json();
-      document.getElementById("log").textContent = `Preset '${id}' activé en ${out.switch_ms?.toFixed(2)} ms (experts promus: ${out.promoted_experts}, KV cache hit: ${out.kv_cache_hit})`;
+      document.getElementById("status_bar").textContent = `Preset '${id}' activé en ${out.switch_ms?.toFixed(2)} ms (experts: ${out.promoted_experts})`;
       await loadPresets();
+      refreshLogs();
     }
 
     async function sendPreheat() {
@@ -110,13 +218,24 @@
         body: JSON.stringify({ mode: "free_text", text, vram_budget_mb: 1400 })
       });
       const out = await res.json();
-      document.getElementById("log").textContent = `Préchauffage free_text (${out.resolved_profile}): ${out.promoted_experts} experts en ${out.duration_ms?.toFixed(2)} ms`;
+      document.getElementById("status_bar").textContent = `Préchauffage (${out.resolved_profile}): ${out.promoted_experts} experts en ${out.duration_ms?.toFixed(2)} ms`;
+      refreshLogs();
     }
 
     document.getElementById("freeText").addEventListener("input", () => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(sendPreheat, 400);
     });
+
+    async function refreshLogs() {
+      try {
+        const res = await fetch("/v1/logs");
+        const txt = await res.text();
+        const el = document.getElementById("logs");
+        el.textContent = txt.trim() || "(aucun log)";
+        el.scrollTop = el.scrollHeight;
+      } catch (_) {}
+    }
 
     function connectTelemetry() {
       const es = new EventSource("/v1/telemetry/stream");
@@ -137,6 +256,8 @@
 
     loadPresets();
     connectTelemetry();
+    refreshLogs();
+    setInterval(refreshLogs, 4000);
   </script>
 </body>
 </html>

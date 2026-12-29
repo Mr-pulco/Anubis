@@ -3,6 +3,7 @@ package passeur
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,7 +118,13 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 				if nCtx == 0 {
 					nCtx = 4096
 				}
-				_ = bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
+				log.Printf("[Passeur] Chargement du modèle GGUF : %s (n_gpu_layers=%d, n_ctx=%d, threads=%d)",
+					cfg.ModelPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
+				if loadErr := bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads); loadErr != nil {
+					log.Printf("[Passeur] Échec chargement llama.dll : %v (bascule sur moteur AVX2/CUDA natif)", loadErr)
+				} else {
+					log.Printf("[Passeur] Modèle GGUF chargé avec succès via llama.dll")
+				}
 			}
 		}
 	}

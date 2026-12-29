@@ -72,6 +72,7 @@ func runServe(args []string) {
 	nGPULayers := fs.Int("n-gpu-layers", 24, "Nombre de couches denses placées en VRAM (RTX 3050)")
 	useCUDA := fs.Bool("use-cuda", true, "Activer le Driver CUDA réel (nvcuda.dll) pour le double buffering DMA")
 	dataDir := fs.String("data-dir", ".anubis_data", "Répertoire des archives ANUBIS01 et snapshots *.kvbin")
+	logFile := fs.String("log-file", "", "Fichier de logs lisible (par défaut <data-dir>/anubis.log)")
 	vramMB := fs.Uint("vram-budget-mb", 1400, "Budget VRAM pour les experts MoE (Mo)")
 	cpuThreads := fs.Uint("threads", 12, "Nombre de threads CPU AVX2 pour les experts froids")
 
@@ -102,6 +103,17 @@ func runServe(args []string) {
 		ExpBitSlicing:      *expBitSlice,
 		ExpDecayingKV:      *expDecayKV,
 		ExpIdleCalibration: *expIdleCal,
+	}
+
+	// Journalisation lisible (console + fichier + /v1/logs)
+	resolvedLog := *logFile
+	if resolvedLog == "" {
+		resolvedLog = filepath.Join(*dataDir, "anubis.log")
+	}
+	logHub, err := telemetry.NewLogHub(resolvedLog, 250)
+	if err == nil {
+		log.SetOutput(logHub)
+		defer logHub.Close()
 	}
 
 	// Graceful shutdown & panic recovery (Section 13.5)
@@ -176,8 +188,9 @@ func runServe(args []string) {
 	tel.StartThermalLoop(ctx)
 
 	srv := server.New(comp, tok, kvStore, pas, pm, rec, tel, flags, modelName)
-	log.Printf("[Anubis] Serveur prêt sur http://%s (UI: /ui | DLL: %v | CUDA Driver: %v | llama.dll: %v | MVP: %v)",
-		*addr, pas.UsingNativeDLL(), pas.UsingCUDADriver(), pas.UsingLlamaBackend(), flags.MVPMode)
+	srv.SetLogHub(logHub)
+	log.Printf("[Anubis] Serveur prêt sur http://%s (Chat & UI: http://%s/ui | Logs: %s | DLL: %v | CUDA Driver: %v | llama.dll: %v | MVP: %v)",
+		*addr, *addr, resolvedLog, pas.UsingNativeDLL(), pas.UsingCUDADriver(), pas.UsingLlamaBackend(), flags.MVPMode)
 
 	if err := srv.ListenAndServe(ctx, *addr); err != nil {
 		log.Fatalf("Erreur serveur HTTP: %v", err)

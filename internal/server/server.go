@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"anubis/internal/balance"
@@ -26,6 +28,7 @@ type Server struct {
 	presets     *presets.Manager
 	reclaimer   *reclaimer.Reclaimer
 	telemetry   *telemetry.Collector
+	logHub      *telemetry.LogHub
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -61,6 +64,10 @@ func New(
 	return s
 }
 
+func (s *Server) SetLogHub(h *telemetry.LogHub) {
+	s.logHub = h
+}
+
 func (s *Server) Handler() http.Handler {
 	return s.mux
 }
@@ -73,6 +80,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/presets/activate", s.handleActivatePreset)
 	s.mux.HandleFunc("POST /v1/experts/preheat", s.handlePreheat)
 	s.mux.HandleFunc("GET /v1/telemetry/stream", s.handleTelemetrySSE)
+	s.mux.HandleFunc("GET /v1/logs", s.handleLogs)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +217,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 
 		s.recordMetricsAfterGen(res, compactMs, preset)
+		log.Printf("[Chat][SSE] preset=%s llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
+			preset.ID, s.passeur.UsingLlamaBackend(), res.PromptTokens, res.OutputTokens, res.TTFTMs, res.DecodeTokPerS, compactMs)
 		// Indexation asynchrone du tour en tâche de fond (Section 4.5)
 		s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
 		return
@@ -217,10 +227,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Mode non-streaming
 	res, err := s.passeur.GenerateStream(r.Context(), promptTokens, lastUserText, preset, req.MaxTokens, nil)
 	if err != nil {
+		log.Printf("[Chat][ERR] %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	s.recordMetricsAfterGen(res, compactMs, preset)
+	log.Printf("[Chat][JSON] preset=%s llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
+		preset.ID, s.passeur.UsingLlamaBackend(), res.PromptTokens, res.OutputTokens, res.TTFTMs, res.DecodeTokPerS, compactMs)
 	s.compactor.IndexAsync(preset.Compactor.RAGPartitionID, lastUserText+"\n"+res.Text)
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -431,6 +444,15 @@ func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if s.logHub == nil {
+		_, _ = w.Write([]byte("(aucun log capturé)\n"))
+		return
+	}
+	_, _ = w.Write([]byte(strings.Join(s.logHub.RecentLines(), "\n") + "\n"))
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
