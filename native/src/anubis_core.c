@@ -241,11 +241,18 @@ ANUBIS_API int32_t anubis_shutdown(void) {
 
 ANUBIS_API int32_t anubis_load_model(const char* model_path, const char* llama_dll_path,
                                      int32_t n_gpu_layers, uint32_t n_ctx, uint32_t n_threads) {
-    /* Libère le contexte CUDA secondaire d'Anubis avant de charger llama.dll/ggml-cuda.dll
-       pour éviter tout conflit de CUcontext (CUDA error: invalid resource handle). */
+    uint64_t vram_free = 0, vram_total = 0;
     if (g_state.db_pool.cuda_enabled) {
+        anubis_cudrv_mem_info(&vram_free, &vram_total);
+        /* Libère le contexte CUDA secondaire d'Anubis avant de charger llama.dll/ggml-cuda.dll
+           pour éviter tout conflit de CUcontext (CUDA error: invalid resource handle). */
         anubis_cudrv_destroy_pool(&g_state.db_pool);
         g_state.stats.cuda_active = 0;
+    }
+    /* Garde-fou VRAM 4 Go : si d'autres apps occupent de la VRAM (< 3500 Mo libres),
+       plafonne n_ctx à 8192 pour éviter CUDA error: out of memory. */
+    if (vram_free > 0 && vram_free < 3500ULL * 1024ULL * 1024ULL && n_ctx > 8192) {
+        n_ctx = 8192;
     }
     int rc = anubis_llama_load(model_path, llama_dll_path, n_gpu_layers, n_ctx, n_threads);
     g_state.stats.llama_active = anubis_llama_is_active();

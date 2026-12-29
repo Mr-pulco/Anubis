@@ -401,7 +401,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_batch = 512;
     cparams.n_ubatch = 512;
     cparams.n_seq_max = 1;
-    cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN pour rollback MTP exact */
+    cparams.n_rs_seq = (embd_nextn > 0) ? 1 : 0; /* 1 snapshot GDN suffit pour n_seq_max=1 (économise ~250 Mo VRAM) */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
     cparams.n_threads_batch = 8; /* 8 cœurs physiques Ryzen 9 (évite contention SMT sur prefill) */
     cparams.flash_attn_type = 1;
@@ -436,7 +436,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
         mctx.flash_attn_type = 1;
         mctx.type_k = 8;
         mctx.type_v = 8;
-        mctx.offload_kqv = true;
+        mctx.offload_kqv = false; /* Garde la VRAM disponible pour le contexte principal */
         mctx.op_offload = true;
 
         g_llama.ctx_mtp = g_llama.init_from_model(g_llama.model, mctx);
