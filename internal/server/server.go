@@ -170,6 +170,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lastUserText := msgs[len(msgs)-1].Content
+	formattedPrompt := formatChatML(msgs)
 	s.telemetry.SetActive(true)
 	defer s.telemetry.SetActive(false)
 
@@ -186,7 +187,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		res, err := s.passeur.GenerateStream(r.Context(), promptTokens, lastUserText, preset, req.MaxTokens, func(piece string) error {
+		res, err := s.passeur.GenerateStream(r.Context(), promptTokens, formattedPrompt, preset, req.MaxTokens, func(piece string) error {
 			chunk := map[string]any{
 				"id":      id,
 				"object":  "chat.completion.chunk",
@@ -225,7 +226,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Mode non-streaming
-	res, err := s.passeur.GenerateStream(r.Context(), promptTokens, lastUserText, preset, req.MaxTokens, nil)
+	res, err := s.passeur.GenerateStream(r.Context(), promptTokens, formattedPrompt, preset, req.MaxTokens, nil)
 	if err != nil {
 		log.Printf("[Chat][ERR] %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -262,6 +263,23 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			"compact_ms":       compactMs,
 		},
 	})
+}
+
+func formatChatML(msgs []balance.Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		role := m.Role
+		if role == "" {
+			role = "user"
+		}
+		b.WriteString("<|im_start|>")
+		b.WriteString(role)
+		b.WriteByte('\n')
+		b.WriteString(m.Content)
+		b.WriteString("<|im_end|>\n")
+	}
+	b.WriteString("<|im_start|>assistant\n")
+	return b.String()
 }
 
 func (s *Server) recordMetricsAfterGen(res passeur.GenerateResult, compactMs float64, preset engine.CalibrationPreset) {

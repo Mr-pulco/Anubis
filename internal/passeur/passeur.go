@@ -249,12 +249,12 @@ func (p *Passeur) GenerateStream(
 
 	if maxTokens <= 0 {
 		maxTokens = preset.Thinking.MaxOutputTokens
-		if maxTokens <= 0 || maxTokens > 256 {
-			maxTokens = 96
+		if maxTokens <= 0 {
+			maxTokens = 512
 		}
 	}
-	if maxTokens > 512 {
-		maxTokens = 512
+	if maxTokens > 2048 {
+		maxTokens = 2048
 	}
 
 	topK := preset.ActiveExpertsTopK
@@ -396,17 +396,18 @@ func (p *Passeur) generateWithLlama(
 		return GenerateResult{}, fmt.Errorf("passeur: prompt vide après tokenisation llama.dll")
 	}
 
-	// Prefill chunked 512 tokens
+	// Prefill chunked 512 tokens sur toks[:len-1] pour que le dernier token soit décodé une seule fois
 	const chunkSize = 512
-	for off := 0; off < len(toks); off += chunkSize {
+	prefillTokens := toks[:len(toks)-1]
+	for off := 0; off < len(prefillTokens); off += chunkSize {
 		if err := ctx.Err(); err != nil {
 			return GenerateResult{}, err
 		}
 		end := off + chunkSize
-		if end > len(toks) {
-			end = len(toks)
+		if end > len(prefillTokens) {
+			end = len(prefillTokens)
 		}
-		if err := p.bridge.PrefillChunk(uint64(off/chunkSize), toks[off:end], 0, 0, topK, threads); err != nil {
+		if err := p.bridge.PrefillChunk(uint64(off/chunkSize), prefillTokens[off:end], 0, 0, topK, threads); err != nil {
 			p.HandleVRAMDegradation()
 			return GenerateResult{}, err
 		}
@@ -432,6 +433,9 @@ func (p *Passeur) generateWithLlama(
 			break
 		}
 		piece, _ := p.bridge.TokenToPiece(nextTok)
+		if strings.Contains(piece, "<|im_end|>") || strings.Contains(piece, "<|endoftext|>") {
+			break
+		}
 		if i == 0 {
 			ttftMs = float64(time.Since(tStart).Microseconds()) / 1000.0
 			decodeStart = time.Now()

@@ -128,6 +128,7 @@ typedef void                 (*pfn_llama_free)(llama_context* ctx);
 typedef const llama_vocab*   (*pfn_llama_model_get_vocab)(const llama_model* model);
 typedef int32_t              (*pfn_llama_vocab_n_tokens)(const llama_vocab* vocab);
 typedef llama_token          (*pfn_llama_vocab_eos)(const llama_vocab* vocab);
+typedef bool                 (*pfn_llama_vocab_is_eog)(const llama_vocab* vocab, llama_token token);
 typedef int32_t              (*pfn_llama_tokenize)(const llama_vocab* vocab, const char* text, int32_t text_len,
                                                    llama_token* tokens, int32_t n_tokens_max, bool add_special, bool parse_special);
 typedef int32_t              (*pfn_llama_token_to_piece)(const llama_vocab* vocab, llama_token token,
@@ -164,6 +165,7 @@ typedef struct {
     pfn_llama_model_get_vocab get_vocab;
     pfn_llama_vocab_n_tokens vocab_n_tokens;
     pfn_llama_vocab_eos vocab_eos;
+    pfn_llama_vocab_is_eog vocab_is_eog;
     pfn_llama_tokenize tokenize;
     pfn_llama_token_to_piece token_to_piece;
     pfn_llama_batch_get_one batch_get_one;
@@ -228,6 +230,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.get_vocab            = (pfn_llama_model_get_vocab)GetProcAddress(h, "llama_model_get_vocab");
     g_llama.vocab_n_tokens       = (pfn_llama_vocab_n_tokens)GetProcAddress(h, "llama_vocab_n_tokens");
     g_llama.vocab_eos            = (pfn_llama_vocab_eos)GetProcAddress(h, "llama_vocab_eos");
+    g_llama.vocab_is_eog         = (pfn_llama_vocab_is_eog)GetProcAddress(h, "llama_vocab_is_eog");
     g_llama.tokenize             = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
     g_llama.token_to_piece       = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
     g_llama.batch_get_one        = (pfn_llama_batch_get_one)GetProcAddress(h, "llama_batch_get_one");
@@ -298,6 +301,9 @@ int anubis_llama_token_to_piece(int32_t token, char* out_buf, uint32_t buf_size,
 
 int anubis_llama_is_eos(int32_t token) {
     if (!g_llama.active) return 0;
+    if (g_llama.vocab_is_eog) {
+        return g_llama.vocab_is_eog(g_llama.vocab, token) ? 1 : 0;
+    }
     return token == g_llama.eos_token ? 1 : 0;
 }
 
