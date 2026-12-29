@@ -550,6 +550,7 @@
           <button class="theme-btn" data-set-theme="zinc-dark">Neutre</button>
           <button class="theme-btn" data-set-theme="mist-light">Clair</button>
         </div>
+        <button class="icon-btn" onclick="launchDesktopWidget(event)" title="Afficher/relancer le widget Anubis sur le bureau Windows">Widget PC</button>
         <button id="btnInspector" class="icon-btn active" onclick="toggleInspector()">Inspecteur</button>
       </div>
     </header>
@@ -693,117 +694,6 @@
           </div>
         </div>
       </aside>
-    </div>
-  </div>
-
-  <!-- Personnage Anubis pixel-art haute résolution (sans sceptre, fort contraste, interactif + voix) -->
-  <div id="anubisBuddy" class="mascot-buddy" title="Clic : interagir · Glisser : déplacer · Double-clic : réduire">
-    <div id="mascotBubble" class="mascot-bubble"></div>
-    <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 48 60" shape-rendering="crispEdges" aria-label="Personnage Anubis">
-      <!-- Aura agent -->
-      <rect class="aura" x="1" y="1" width="46" height="58" rx="4"/>
-
-      <!-- Halo / Contour doré discret derrière la tête pour détacher du fond sombre -->
-      <rect x="14" y="2" width="12" height="19" fill="rgba(212,168,67,0.08)"/>
-
-      <!-- Oreilles pointues de chacal (grandes, bien découpées, contour clair) -->
-      <!-- Oreille arrière -->
-      <rect x="15" y="3" width="3" height="10" fill="#52607a"/>
-      <rect x="16" y="2" width="2" height="2" fill="#52607a"/>
-      <rect x="16" y="4" width="2" height="9" fill="#2d3648"/>
-      <!-- Oreille avant -->
-      <rect x="19" y="2" width="4" height="11" fill="#64748b"/>
-      <rect x="20" y="1" width="2" height="2" fill="#d4a843"/>
-      <rect x="20" y="3" width="2" height="10" fill="#2d3648"/>
-      <rect x="21" y="4" width="1" height="8" fill="#eab308"/>
-
-      <!-- Coiffe Némès bleu royal & or (retombe derrière et sur l'épaule) -->
-      <rect x="11" y="14" width="8" height="13" fill="#64748b"/>
-      <rect x="12" y="15" width="7" height="11" fill="#1d4ed8"/>
-      <rect x="10" y="19" width="3" height="8" fill="#1e40af"/>
-      <rect x="12" y="16" width="7" height="1" fill="#eab308"/>
-      <rect x="11" y="19" width="7" height="1" fill="#eab308"/>
-      <rect x="10" y="22" width="8" height="1" fill="#eab308"/>
-      <rect x="11" y="25" width="7" height="1" fill="#eab308"/>
-
-      <!-- Crâne de chacal (bleu-nuit ardoise contrasté + contour clair) -->
-      <rect x="17" y="12" width="12" height="10" fill="#52607a"/>
-      <rect x="18" y="13" width="10" height="8" fill="#2d3648"/>
-      <!-- Bandeau frontal doré -->
-      <rect x="18" y="13" width="10" height="2" fill="#eab308"/>
-
-      <!-- Long museau de chacal vers la droite -->
-      <rect x="27" y="15" width="11" height="4" fill="#52607a"/>
-      <rect x="28" y="16" width="9" height="3" fill="#364156"/>
-      <!-- Reflet museau -->
-      <rect x="28" y="16" width="7" height="1" fill="#4b5975"/>
-      <!-- Truffe nette -->
-      <rect x="37" y="15" width="2" height="3" fill="#0f172a"/>
-      <rect x="37" y="15" width="1" height="1" fill="#94a3b8"/>
-
-      <!-- Mâchoire inférieure animée quand Anubis parle -->
-      <g class="jaw">
-        <rect x="27" y="19" width="9" height="2" fill="#475569"/>
-        <rect x="27" y="19" width="8" height="1" fill="#242c3b"/>
-      </g>
-
-      <!-- Œil d'Horus lumineux & khôl doré -->
-      <rect x="23" y="15" width="5" height="3" fill="#0f172a"/>
-      <rect x="22" y="16" width="1" height="1" fill="#eab308"/>
-      <rect x="28" y="16" width="1" height="1" fill="#eab308"/>
-      <rect class="eye" x="24" y="15" width="3" height="2"/>
-
-      <!-- Collier Ousekh large en or et gemmes -->
-      <rect x="15" y="22" width="15" height="4" fill="#eab308"/>
-      <rect x="16" y="25" width="13" height="1" fill="#b45309"/>
-      <rect x="18" y="23" width="2" height="2" fill="#38bdf8"/>
-      <rect x="22" y="23" width="2" height="2" fill="#ef4444"/>
-      <rect x="26" y="23" width="2" height="2" fill="#38bdf8"/>
-
-      <!-- Torse athlétique (contour net + muscle) -->
-      <rect x="16" y="26" width="13" height="11" fill="#52607a"/>
-      <rect x="17" y="26" width="11" height="10" fill="#2d3648"/>
-      <rect x="19" y="27" width="7" height="3" fill="#3b475e"/>
-
-      <!-- Bras arrière + Croix Ânkh dorée (gauche) -->
-      <rect x="12" y="26" width="4" height="10" fill="#52607a"/>
-      <rect x="13" y="27" width="3" height="8" fill="#2d3648"/>
-      <rect x="13" y="33" width="3" height="2" fill="#eab308"/>
-      <!-- Croix Ânkh -->
-      <rect x="8" y="34" width="4" height="3" fill="#eab308"/>
-      <rect x="9" y="35" width="2" height="1" fill="#1e293b"/>
-      <rect x="9" y="37" width="2" height="5" fill="#eab308"/>
-      <rect x="7" y="38" width="6" height="1" fill="#eab308"/>
-
-      <!-- Bras avant libre (droite) avec brassard or -->
-      <rect x="29" y="26" width="4" height="10" fill="#52607a"/>
-      <rect x="29" y="27" width="3" height="8" fill="#364156"/>
-      <rect x="29" y="33" width="3" height="2" fill="#eab308"/>
-
-      <!-- Ceinture or & Pagne Chendjyt blanc éclatant -->
-      <rect x="16" y="36" width="13" height="3" fill="#eab308"/>
-      <rect x="21" y="36" width="3" height="3" fill="#38bdf8"/>
-      <rect x="16" y="39" width="13" height="8" fill="#94a3b8"/>
-      <rect x="17" y="39" width="11" height="7" fill="#f1f5f9"/>
-      <!-- Tablier central doré -->
-      <rect x="21" y="39" width="4" height="9" fill="#eab308"/>
-      <rect x="22" y="40" width="2" height="6" fill="#1d4ed8"/>
-
-      <!-- Jambes musclées & sandales dorées -->
-      <rect x="17" y="47" width="4" height="9" fill="#52607a"/>
-      <rect x="18" y="47" width="3" height="8" fill="#2d3648"/>
-      <rect x="24" y="47" width="4" height="9" fill="#52607a"/>
-      <rect x="25" y="47" width="3" height="8" fill="#364156"/>
-      <rect x="16" y="55" width="6" height="2" fill="#eab308"/>
-      <rect x="24" y="55" width="6" height="2" fill="#eab308"/>
-      <!-- Ombre sol -->
-      <rect x="13" y="57" width="20" height="2" fill="rgba(0,0,0,0.4)"/>
-    </svg>
-    <div class="mascot-bar">
-      <span id="mascotState" class="mascot-state">VEILLE</span>
-      <button id="btnCompanion" class="mascot-btn" onclick="toggleCompanion(event)" title="Commentaires autonomes sur ton activité PC">Compagnon</button>
-      <button id="btnVoice" class="mascot-btn" onclick="toggleVoice(event)" title="Activer/couper la voix d'Anubis">Voix OFF</button>
-      <button class="mascot-btn" onclick="launchDesktopWidget(event)" title="Afficher Anubis en widget flottant sur tout le bureau Windows">Widget PC</button>
     </div>
   </div>
 
@@ -1792,119 +1682,14 @@
       processAudioQueue();
     }
 
-    function showMascotBubble(text, ms = 4200) {
-      const b = document.getElementById("mascotBubble");
-      if (!b) return;
-      b.textContent = text;
-      b.classList.add("visible");
-      clearTimeout(bubbleTimer);
-      bubbleTimer = setTimeout(() => b.classList.remove("visible"), ms);
-    }
-
-    let lastTelemetrySnap = { tok: 0, gpu: 0, cpu: 0 };
-    let companionBusy = false;
-
-    async function runCompanionTick(force = false) {
-      if (companionBusy || abortCtrl) return;
-      if (!force && !companionEnabled) return;
-      companionBusy = true;
-      try {
-        const res = await fetch("/v1/companion/tick" + (force ? "?force=1" : ""), { method: "POST" });
-        const data = await res.json();
-        if (data.speak && data.text) {
-          showMascotBubble(data.text, 8500);
-          if (voiceEnabled) speakText(data.text, true);
-        } else if (force) {
-          const gpu = lastTelemetrySnap.gpu ? `${lastTelemetrySnap.gpu.toFixed(0)}°C` : "—";
-          const cpu = lastTelemetrySnap.cpu ? `${lastTelemetrySnap.cpu.toFixed(0)}°C` : "—";
-          const msg = `Je veille au grain. Carte graphique ${gpu}, processeur ${cpu}.`;
-          showMascotBubble(msg, 4500);
-          if (voiceEnabled) speakText(msg, true);
-        }
-      } catch (_) {}
-      companionBusy = false;
-    }
-
-    function interactAnubis() {
-      runCompanionTick(true);
-    }
+    function showMascotBubble() {}
 
     async function launchDesktopWidget(e) {
       if (e) e.stopPropagation();
       try {
-        const res = await fetch("/v1/companion/widget", { method: "POST" });
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error || res.status);
-        showMascotBubble("Widget bureau Windows lancé.", 3000);
-      } catch (err) {
-        showMascotBubble("Erreur widget : " + err.message, 4000);
-      }
-    }
-
-    (function scheduleCompanionLoop() {
-      const delayMs = 5000 + Math.floor(Math.random() * 6500);
-      setTimeout(async () => {
-        await runCompanionTick(false);
-        scheduleCompanionLoop();
-      }, delayMs);
-    })();
-
-    // === PERSONNAGE ANUBIS DÉPLAÇABLE ===
-    (function initMascotDrag() {
-      const buddy = document.getElementById("anubisBuddy");
-      if (!buddy) return;
-      try {
-        const saved = JSON.parse(localStorage.getItem("anubis_mascot_pos") || "null");
-        if (saved && typeof saved.x === "number" && typeof saved.y === "number") {
-          buddy.style.left = Math.max(8, Math.min(window.innerWidth - 140, saved.x)) + "px";
-          buddy.style.top = Math.max(56, Math.min(window.innerHeight - 170, saved.y)) + "px";
-          buddy.style.right = "auto";
-          buddy.style.bottom = "auto";
-        }
+        await fetch("/v1/companion/widget", { method: "POST" });
       } catch (_) {}
-
-      let dragging = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0;
-      buddy.addEventListener("pointerdown", (e) => {
-        if (e.target.closest("button")) return;
-        dragging = true;
-        moved = false;
-        buddy.classList.add("dragging");
-        buddy.setPointerCapture(e.pointerId);
-        const r = buddy.getBoundingClientRect();
-        origX = r.left; origY = r.top;
-        startX = e.clientX; startY = e.clientY;
-        buddy.style.left = origX + "px";
-        buddy.style.top = origY + "px";
-        buddy.style.right = "auto";
-        buddy.style.bottom = "auto";
-      });
-      buddy.addEventListener("pointermove", (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
-        const maxX = window.innerWidth - buddy.offsetWidth - 6;
-        const maxY = window.innerHeight - buddy.offsetHeight - 6;
-        const nx = Math.max(6, Math.min(maxX, origX + dx));
-        const ny = Math.max(52, Math.min(maxY, origY + dy));
-        buddy.style.left = nx + "px";
-        buddy.style.top = ny + "px";
-      });
-      const stopDrag = () => {
-        if (!dragging) return;
-        dragging = false;
-        buddy.classList.remove("dragging");
-        if (!moved) {
-          interactAnubis();
-          return;
-        }
-        const r = buddy.getBoundingClientRect();
-        localStorage.setItem("anubis_mascot_pos", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
-      };
-      buddy.addEventListener("pointerup", stopDrag);
-      buddy.addEventListener("pointercancel", stopDrag);
-      buddy.addEventListener("dblclick", () => buddy.classList.toggle("minimized"));
-    })();
+    }
 
     loadPresets();
     connectTelemetry();
