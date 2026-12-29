@@ -17,6 +17,7 @@ import (
 	"anubis/internal/presets"
 	"anubis/internal/reclaimer"
 	"anubis/internal/telemetry"
+	"anubis/internal/tts"
 	"anubis/ui"
 )
 
@@ -91,6 +92,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/branches/fork", s.handleForkBranch)
 	s.mux.HandleFunc("POST /v1/presets/route", s.handleRoutePreset)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
+	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -709,6 +712,34 @@ func (s *Server) handleLogs(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(s.telemetry.PrometheusFormat()))
+}
+
+func (s *Server) handleTTSVoices(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"voices": tts.AvailableVoices(),
+	})
+}
+
+func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text  string `json:"text"`
+		Voice string `json:"voice"`
+		Rate  string `json:"rate"`
+		Pitch string `json:"pitch"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	mp3, err := tts.Synthesize(r.Context(), req.Text, req.Voice, req.Rate, req.Pitch)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(mp3)
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {

@@ -1543,9 +1543,15 @@
       };
     }
 
-    // === VOIX (WEB SPEECH API) & INTERACTIONS ANUBIS ===
+    // === VOIX NEURALE SERVEUR (/v1/tts) + FALLBACK NAVIGATEUR ===
     let voiceEnabled = localStorage.getItem("anubis_voice") === "1";
     let bubbleTimer = null;
+    let neuralVoices = [];
+    let selectedNeuralVoice = localStorage.getItem("anubis_neural_voice") || "fr-FR-HenriNeural";
+    let audioQueue = [];
+    let currentAudio = null;
+    let audioBusy = false;
+    let ttsEpoch = 0;
 
     function refreshVoiceBtn() {
       const btn = document.getElementById("btnVoice");
@@ -1555,6 +1561,16 @@
     }
     refreshVoiceBtn();
 
+    async function loadNeuralVoices() {
+      try {
+        const res = await fetch("/v1/tts/voices");
+        const data = await res.json();
+        neuralVoices = data.voices || [];
+        populateVoiceSelect();
+      } catch (_) {}
+    }
+    loadNeuralVoices();
+
     function toggleVoice(e) {
       if (e) e.stopPropagation();
       voiceEnabled = !voiceEnabled;
@@ -1563,12 +1579,19 @@
       if (!voiceEnabled) {
         stopVoice();
       } else {
-        showMascotBubble("Voix activée.");
-        speakText("Voix activée. Je suis prêt.", true);
+        showMascotBubble("Voix neurale activée.");
+        speakText("Voix neurale activée. Je suis prêt.", true);
       }
     }
 
     function stopVoice() {
+      ttsEpoch++;
+      audioQueue = [];
+      if (currentAudio) {
+        try { currentAudio.pause(); } catch (_) {}
+        currentAudio = null;
+      }
+      audioBusy = false;
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -1587,72 +1610,100 @@
         .trim();
     }
 
-    function pickBestFrenchMaleVoice() {
-      if (!("speechSynthesis" in window)) return null;
-      const voices = window.speechSynthesis.getVoices();
-      const savedName = localStorage.getItem("anubis_voice_name");
-      if (savedName) {
-        const match = voices.find(v => v.name === savedName);
-        if (match) return match;
-      }
-      const fr = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
-      if (fr.length === 0) return null;
-      const maleRe = /\b(henri|remy|rémy|paul|thomas|claude|antoine|guillaume|sebastien|sébastien|alain|daniel|male|homme)\b/i;
-      const naturalRe = /(natural|neural|online|google)/i;
-      const scored = fr.map(v => {
-        let score = 0;
-        if (naturalRe.test(v.name)) score += 100;
-        if (maleRe.test(v.name)) score += 50;
-        if (/hortense|julie|denise|eloise|brigitte|celeste|coralie|female|femme/i.test(v.name)) score -= 40;
-        return { v, score };
-      }).sort((a, b) => b.score - a.score);
-      return scored[0].v;
-    }
-
     function populateVoiceSelect() {
       const sel = document.getElementById("voiceSelect");
       const nameEl = document.getElementById("voiceActiveName");
-      if (!sel || !("speechSynthesis" in window)) return;
-      const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
-      const best = pickBestFrenchMaleVoice();
-      sel.innerHTML = voices.length
-        ? voices.map(v => `<option value="${escapeHtml(v.name)}" ${best && v.name === best.name ? "selected" : ""}>${escapeHtml(v.name)}</option>`).join("")
-        : `<option value="">Aucune voix FR détectée</option>`;
-      if (nameEl) nameEl.textContent = best ? best.name.replace(/Microsoft\s*/i, "").slice(0, 24) : "Défaut";
+      if (!sel) return;
+      if (neuralVoices.length > 0) {
+        if (!neuralVoices.some(v => v.id === selectedNeuralVoice)) {
+          selectedNeuralVoice = neuralVoices[0].id;
+        }
+        sel.innerHTML = neuralVoices.map(v =>
+          `<option value="${escapeHtml(v.id)}" ${v.id === selectedNeuralVoice ? "selected" : ""}>${escapeHtml(v.label)}</option>`
+        ).join("");
+        const cur = neuralVoices.find(v => v.id === selectedNeuralVoice);
+        if (nameEl) nameEl.textContent = cur ? cur.label.split("(")[0].trim() : selectedNeuralVoice;
+        return;
+      }
+      sel.innerHTML = `<option value="fr-FR-HenriNeural">Henri (Homme · Naturel FR)</option>`;
+      if (nameEl) nameEl.textContent = "Henri";
     }
 
     function onVoiceSelectChange() {
       const sel = document.getElementById("voiceSelect");
       if (!sel || !sel.value) return;
-      localStorage.setItem("anubis_voice_name", sel.value);
+      selectedNeuralVoice = sel.value;
+      localStorage.setItem("anubis_neural_voice", selectedNeuralVoice);
       populateVoiceSelect();
     }
 
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+    async function processAudioQueue() {
+      if (audioBusy || audioQueue.length === 0) return;
+      audioBusy = true;
+      const item = audioQueue.shift();
+      if (item.epoch !== ttsEpoch) {
+        audioBusy = false;
+        processAudioQueue();
+        return;
+      }
+      try {
+        const mp3Blob = await item.promise;
+        if (item.epoch !== ttsEpoch || !mp3Blob) {
+          audioBusy = false;
+          processAudioQueue();
+          return;
+        }
+        const url = URL.createObjectURL(mp3Blob);
+        const audio = new Audio(url);
+        currentAudio = audio;
+        if (!abortCtrl) setMascotState("speaking", "PARLE");
+        await new Promise((resolve) => {
+          audio.onended = resolve;
+          audio.onerror = resolve;
+          audio.play().catch(resolve);
+        });
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+      } catch (_) {
+        speakFallbackBrowser(item.txt);
+      }
+      audioBusy = false;
+      if (audioQueue.length > 0) {
+        processAudioQueue();
+      } else if (!abortCtrl && !window.speechSynthesis?.speaking) {
+        setMascotState("idle", "VEILLE");
+      }
+    }
+
+    function speakFallbackBrowser(txt) {
+      if (!("speechSynthesis" in window)) return;
+      const u = new SpeechSynthesisUtterance(txt);
+      const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
+      const male = voices.find(v => /\b(henri|remy|paul|thomas|claude|antoine|daniel)\b/i.test(v.name));
+      if (male) u.voice = male;
+      else if (voices[0]) u.voice = voices[0];
+      u.lang = "fr-FR";
+      u.pitch = male ? 0.92 : 0.78;
+      u.onstart = () => { if (!abortCtrl) setMascotState("speaking", "PARLE"); };
+      u.onend = () => { if (!abortCtrl && !window.speechSynthesis.speaking) setMascotState("idle", "VEILLE"); };
+      window.speechSynthesis.speak(u);
     }
 
     function speakText(raw, force = false) {
-      if ((!voiceEnabled && !force) || !("speechSynthesis" in window)) return;
+      if (!voiceEnabled && !force) return;
       const txt = cleanSpeechText(raw);
       if (!txt || txt.length < 2) return;
-      const u = new SpeechSynthesisUtterance(txt);
-      const voice = pickBestFrenchMaleVoice();
-      if (voice) u.voice = voice;
-      u.lang = "fr-FR";
-      const isNatural = voice && /(natural|neural|online|google)/i.test(voice.name);
-      const isKnownMale = voice && /\b(henri|remy|rémy|paul|thomas|claude|antoine|guillaume|sebastien|sébastien|alain|daniel|male|homme)\b/i.test(voice.name);
-      u.pitch = isKnownMale ? 0.92 : 0.78;
-      u.rate = isNatural ? 1.0 : 0.96;
-      u.onstart = () => {
-        if (!abortCtrl) setMascotState("speaking", "PARLE");
-      };
-      u.onend = () => {
-        if (!abortCtrl && !window.speechSynthesis.speaking) {
-          setMascotState("idle", "VEILLE");
-        }
-      };
-      window.speechSynthesis.speak(u);
+      const epoch = ttsEpoch;
+      const promise = fetch("/v1/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: txt, voice: selectedNeuralVoice, rate: "+0%", pitch: "+0Hz" })
+      }).then(res => {
+        if (!res.ok) throw new Error("tts " + res.status);
+        return res.blob();
+      });
+      audioQueue.push({ epoch, txt, promise });
+      processAudioQueue();
     }
 
     function showMascotBubble(text, ms = 4200) {
