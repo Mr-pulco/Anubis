@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"anubis/internal/passeur"
 	"anubis/internal/presets"
 	"anubis/internal/reclaimer"
+	"anubis/internal/stt"
 	"anubis/internal/telemetry"
 	"anubis/internal/tts"
 	"anubis/ui"
@@ -32,6 +34,7 @@ type Server struct {
 	telemetry   *telemetry.Collector
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
+	sttEngine   *stt.Engine
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -59,6 +62,7 @@ func New(
 		presets:   pm,
 		reclaimer: rec,
 		telemetry: tel,
+		sttEngine: stt.NewEngine(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -94,6 +98,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
+	s.mux.HandleFunc("POST /v1/stt", s.handleSTT)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -742,6 +747,34 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(mp3)
 }
 
+func (s *Server) handleSTT(w http.ResponseWriter, r *http.Request) {
+	if s.sttEngine == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "STT non initialisé"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	ext := ".webm"
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	switch {
+	case strings.Contains(ct, "ogg"):
+		ext = ".ogg"
+	case strings.Contains(ct, "wav"):
+		ext = ".wav"
+	case strings.Contains(ct, "mp4"), strings.Contains(ct, "m4a"):
+		ext = ".m4a"
+	}
+	txt, err := s.sttEngine.Transcribe(r.Context(), body, ext)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": txt})
+}
+
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
 	if !s.flags.EnableUI {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "UI désactivée (activer avec --enable-ui)"})
@@ -769,6 +802,9 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 	select {
 	case <-ctx.Done():
+		if s.sttEngine != nil {
+			s.sttEngine.Close()
+		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		if err := httpSrv.Shutdown(shutCtx); err != nil {

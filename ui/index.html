@@ -227,10 +227,14 @@
     }
     .mascot-btn:hover { color: var(--text); border-color: var(--border-strong); }
     .mascot-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+    .mascot-btn.listening { color: #38bdf8; border-color: #38bdf8; background: rgba(56, 189, 248, 0.16); animation: pulse 1s infinite; }
     .mascot .eye { fill: #fbbf24; transition: fill .2s ease; }
     .mascot .aura { fill: none; transition: fill .2s ease; }
     .mascot .jaw { transition: transform .08s steps(2, end); }
     .mascot.state-idle { animation: anubis-bob 3.2s ease-in-out infinite; }
+    .mascot.state-listening { animation: anubis-think .85s ease-in-out infinite; }
+    .mascot.state-listening .eye { fill: #38bdf8; }
+    .mascot.state-listening .aura { fill: rgba(56, 189, 248, 0.16); }
     .mascot.state-prefill { animation: anubis-think .9s ease-in-out infinite; }
     .mascot.state-prefill .eye { fill: #38bdf8; }
     .mascot.state-generating { animation: anubis-talk .42s steps(2, end) infinite; }
@@ -798,6 +802,7 @@
     </svg>
     <div class="mascot-bar">
       <span id="mascotState" class="mascot-state">VEILLE</span>
+      <button id="btnMic" class="mascot-btn" onclick="toggleMic(event)" title="Parler à Anubis (Alt+M)">Parler</button>
       <button id="btnVoice" class="mascot-btn" onclick="toggleVoice(event)" title="Activer/couper la voix d'Anubis">Voix OFF</button>
     </div>
   </div>
@@ -1705,6 +1710,90 @@
       audioQueue.push({ epoch, txt, promise });
       processAudioQueue();
     }
+
+    // === RECONNAISSANCE VOCALE LOCALE (/v1/stt, compatible Firefox/Brave/Opera) ===
+    let micRecorder = null;
+    let micStream = null;
+    let micChunks = [];
+    let micRecording = false;
+
+    async function toggleMic(e) {
+      if (e) e.stopPropagation();
+      const btn = document.getElementById("btnMic");
+      if (micRecording && micRecorder) {
+        micRecording = false;
+        if (btn) { btn.classList.remove("listening"); btn.textContent = "Parler"; }
+        setMascotState("prefill", "TRANSCRIT");
+        try { micRecorder.stop(); } catch (_) {}
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showMascotBubble("Micro indisponible (contexte HTTP/permissions).");
+        return;
+      }
+      stopVoice();
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus") ? "audio/ogg;codecs=opus" : "");
+        micChunks = [];
+        micRecorder = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream);
+        micRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) micChunks.push(ev.data); };
+        micRecorder.onstop = async () => {
+          micStream.getTracks().forEach(t => t.stop());
+          micStream = null;
+          const blobType = micRecorder.mimeType || "audio/webm";
+          const audioBlob = new Blob(micChunks, { type: blobType });
+          if (audioBlob.size < 400) {
+            setMascotState("idle", "VEILLE");
+            return;
+          }
+          showMascotBubble("Transcription...", 2500);
+          try {
+            const res = await fetch("/v1/stt", {
+              method: "POST",
+              headers: { "Content-Type": blobType },
+              body: audioBlob
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+            const spoken = (data.text || "").trim();
+            if (!spoken) {
+              showMascotBubble("Je n'ai rien entendu.", 2500);
+              setMascotState("idle", "VEILLE");
+              return;
+            }
+            if (!voiceEnabled) {
+              voiceEnabled = true;
+              localStorage.setItem("anubis_voice", "1");
+              refreshVoiceBtn();
+            }
+            const input = document.getElementById("promptInput");
+            input.value = spoken;
+            sendChat();
+          } catch (err) {
+            showMascotBubble("Erreur STT : " + err.message, 4500);
+            setMascotState("error", "ERREUR");
+          }
+        };
+        micRecorder.start();
+        micRecording = true;
+        if (btn) { btn.classList.add("listening"); btn.textContent = "Stop"; }
+        setMascotState("listening", "ÉCOUTE");
+        showMascotBubble("Je t'écoute... (clique sur Stop pour envoyer)", 6000);
+      } catch (err) {
+        showMascotBubble("Micro refusé : " + err.message, 4000);
+        setMascotState("error", "ERREUR");
+      }
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.altKey && (e.key === "m" || e.key === "M")) {
+        e.preventDefault();
+        toggleMic();
+      }
+    });
 
     function showMascotBubble(text, ms = 4200) {
       const b = document.getElementById("mascotBubble");
