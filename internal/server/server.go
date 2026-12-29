@@ -188,7 +188,36 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		var (
+			streamStart = time.Now()
+			firstTokAt  time.Time
+			tokCount    int
+			lastTelPush time.Time
+		)
+
 		res, err := s.passeur.GenerateStream(r.Context(), promptTokens, formattedPrompt, preset, req.MaxTokens, func(piece string) error {
+			tokCount++
+			now := time.Now()
+			if tokCount == 1 {
+				firstTokAt = now
+			}
+			// Mise à jour télémétrie LIVE pendant le décodage (toutes les 200 ms)
+			if tokCount == 1 || now.Sub(lastTelPush) >= 200*time.Millisecond {
+				lastTelPush = now
+				ttft := float64(firstTokAt.Sub(streamStart).Microseconds()) / 1000.0
+				elapsed := now.Sub(firstTokAt).Seconds()
+				liveTokS := 0.0
+				if elapsed > 0.01 && tokCount > 1 {
+					liveTokS = float64(tokCount-1) / elapsed
+				}
+				s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+					ts.ActivePreset = preset.ID
+					ts.PowerProfile = preset.Thermal.PowerProfile
+					ts.TTFTMs = ttft
+					ts.DecodeTokPerS = liveTokS
+				})
+			}
+
 			chunk := map[string]any{
 				"id":      id,
 				"object":  "chat.completion.chunk",
@@ -209,7 +238,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 			return nil
 		})
-		if err != nil && r.Context().Err() == nil {
+		if err != nil {
+			if r.Context().Err() != nil {
+				log.Printf("[Chat][STOP] génération interrompue par l'utilisateur après %d tokens", tokCount)
+				return
+			}
 			_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
 			flusher.Flush()
 			return
@@ -455,9 +488,9 @@ func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for {
-		interval := 5 * time.Second // 0.2 Hz au repos
+		interval := 2 * time.Second // 0.5 Hz au repos
 		if s.telemetry.IsActive() {
-			interval = 1 * time.Second // 1 Hz en activité
+			interval = 250 * time.Millisecond // 4 Hz live en activité
 		}
 		select {
 		case <-r.Context().Done():
@@ -511,9 +544,12 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 	select {
 	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
-		return httpSrv.Shutdown(shutCtx)
+		if err := httpSrv.Shutdown(shutCtx); err != nil {
+			_ = httpSrv.Close()
+		}
+		return nil
 	case err := <-errCh:
 		return err
 	}

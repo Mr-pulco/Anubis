@@ -3,104 +3,255 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Anubis — Chat &amp; Console d'Inférence</title>
+  <title>ANUBIS — Cockpit d'Inférence Hybride</title>
   <style>
-    :root { --bg: #0c0e12; --panel: #151922; --border: #252c3b; --fg: #e2e8f0; --muted: #8b95a5; --accent: #d4a017; --ok: #22c55e; --user: #1b2434; --bot: #12161f; }
-    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
-    h1 { margin: 0; font-size: 18px; color: var(--accent); letter-spacing: 1px; }
-    .sub { color: var(--muted); font-size: 12px; }
-    .layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
-    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 14px; }
-    .chat-box { height: 420px; overflow-y: auto; background: #0f1218; border: 1px solid var(--border); border-radius: 4px; padding: 10px; margin-bottom: 10px; }
-    .msg { padding: 8px 10px; border-radius: 4px; margin-bottom: 8px; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; }
-    .msg.user { background: var(--user); border-left: 3px solid var(--accent); }
-    .msg.assistant { background: var(--bot); border-left: 3px solid var(--ok); }
-    .msg .role { font-size: 10px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-    .preset-btn { width: 100%; text-align: left; background: #10131a; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; cursor: pointer; }
-    .preset-btn:hover { border-color: var(--accent); }
-    .preset-btn.active { border-color: var(--accent); background: #1f1b10; }
-    .preset-title { font-weight: bold; font-size: 12px; color: var(--accent); }
-    .preset-desc { font-size: 11px; color: var(--muted); margin-top: 3px; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
-    .metric { background: #10131a; border: 1px solid var(--border); padding: 8px; border-radius: 4px; }
-    .metric .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
-    .metric .v { font-size: 14px; font-weight: bold; margin-top: 3px; }
-    .row { display: flex; gap: 8px; }
-    textarea, input[type="text"] { flex: 1; background: #10131a; border: 1px solid var(--border); color: var(--fg); padding: 8px; border-radius: 4px; font-size: 13px; }
-    button.act { background: var(--accent); color: #0c0e12; border: none; padding: 8px 14px; font-weight: bold; border-radius: 4px; cursor: pointer; }
-    button.sec { background: #232a38; color: var(--fg); border: 1px solid var(--border); padding: 8px 12px; border-radius: 4px; cursor: pointer; }
-    pre#logs { background: #0a0c10; border: 1px solid var(--border); padding: 8px; height: 210px; overflow-y: auto; font-size: 11px; color: #cbd5e1; margin: 8px 0 0 0; white-space: pre-wrap; }
-    #status_bar { margin-top: 6px; font-size: 11px; color: var(--ok); min-height: 16px; }
+    :root {
+      --bg: #080a0f;
+      --surface: #0f131c;
+      --surface-2: #151b28;
+      --surface-3: #1b2334;
+      --border: #232d42;
+      --border-hi: #344260;
+      --fg: #e6edf7;
+      --muted: #7f8ea8;
+      --gold: #eab308;
+      --gold-dim: rgba(234, 179, 8, 0.14);
+      --green: #10b981;
+      --red: #ef4444;
+      --blue: #38bdf8;
+      --mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+      --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); overflow: hidden; }
+
+    .app { display: grid; grid-template-rows: 54px 1fr; height: 100vh; }
+
+    /* Topbar */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center;
+      background: linear-gradient(135deg, #f59e0b, #b45309); color: #080a0f; font-weight: 800; font-family: var(--mono); font-size: 14px;
+    }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 1.5px; color: var(--fg); }
+    .brand .tag { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+    .hud { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; overflow-x: auto; }
+    .pill {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 10px; font-family: var(--mono); font-size: 12px; white-space: nowrap;
+    }
+    .pill .k { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .6px; }
+    .pill .v { color: var(--fg); font-weight: 600; }
+    .pill.live .v { color: var(--gold); font-size: 13px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.busy { background: var(--gold); box-shadow: 0 0 8px var(--gold); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+    #spark { width: 64px; height: 20px; display: block; }
+
+    /* Main Workspace */
+    .workspace { display: grid; grid-template-columns: 1fr 370px; height: 100%; overflow: hidden; }
+    @media (max-width: 1024px) { .workspace { grid-template-columns: 1fr; } .sidebar { display: none; } }
+
+    /* Chat Pane */
+    .chat-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
+    .chat-toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 18px; border-bottom: 1px solid var(--border); background: rgba(15,19,28,.6);
+    }
+    .chat-toolbar .left { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+    .chat-toolbar .right { display: flex; align-items: center; gap: 10px; }
+
+    .chat-feed {
+      flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px;
+      scroll-behavior: smooth;
+    }
+    .empty-state {
+      margin: auto; text-align: center; max-width: 460px; color: var(--muted);
+    }
+    .empty-state h2 { color: var(--fg); font-size: 18px; margin: 0 0 6px 0; font-weight: 600; }
+    .empty-state p { font-size: 13px; line-height: 1.5; margin: 0; }
+
+    .msg { max-width: 860px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 4px; }
+    .msg-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); font-family: var(--mono); padding: 0 4px; }
+    .msg-body {
+      padding: 12px 15px; border-radius: 8px; font-size: 14px; line-height: 1.6;
+      white-space: pre-wrap; word-break: break-word; border: 1px solid var(--border);
+    }
+    .msg.user .msg-body { background: var(--surface-2); border-color: var(--border-hi); }
+    .msg.assistant .msg-body { background: var(--surface); border-left: 3px solid var(--gold); }
+    .msg-body pre {
+      background: #07090d; border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; margin: 8px 0;
+    }
+    .msg-body code { font-family: var(--mono); font-size: 12.5px; background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; }
+    .msg-body pre code { background: none; padding: 0; }
+    details.think-block {
+      background: #0b0f17; border: 1px dashed var(--border-hi); border-radius: 6px;
+      padding: 6px 10px; margin-bottom: 10px; font-size: 12px; color: var(--muted);
+    }
+    details.think-block summary { cursor: pointer; font-family: var(--mono); color: var(--blue); user-select: none; }
+
+    /* Composer */
+    .composer-wrap { padding: 12px 20px 16px; border-top: 1px solid var(--border); background: var(--surface); }
+    .composer {
+      max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px;
+      background: var(--surface-2); border: 1px solid var(--border-hi); border-radius: 10px; padding: 10px 12px;
+    }
+    .composer:focus-within { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-dim); }
+    .composer textarea {
+      width: 100%; resize: none; background: transparent; border: none; outline: none;
+      color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.45; max-height: 160px;
+    }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .live-badge { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+    .live-badge strong { color: var(--gold); }
+    .btns { display: flex; gap: 8px; }
+
+    button {
+      font-family: var(--sans); font-size: 12.5px; font-weight: 600; border-radius: 6px;
+      padding: 7px 14px; cursor: pointer; transition: all .12s ease; border: 1px solid transparent;
+    }
+    .btn-send { background: var(--gold); color: #090b10; }
+    .btn-send:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-send:disabled { opacity: .4; cursor: not-allowed; }
+    .btn-stop { background: var(--red); color: #fff; display: none; }
+    .btn-stop.visible { display: inline-flex; align-items: center; gap: 6px; }
+    .btn-stop:hover { filter: brightness(1.1); }
+    .btn-ghost { background: var(--surface-3); color: var(--fg); border-color: var(--border); padding: 5px 10px; font-size: 12px; }
+    .btn-ghost:hover { border-color: var(--border-hi); }
+
+    /* Sidebar */
+    .sidebar {
+      border-left: 1px solid var(--border); background: var(--surface);
+      display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden;
+    }
+    .side-section { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .side-title {
+      font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .9px;
+      color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .presets-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .preset-card {
+      text-align: left; background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 7px; padding: 8px 9px; color: var(--fg);
+    }
+    .preset-card:hover { border-color: var(--border-hi); }
+    .preset-card.active { border-color: var(--gold); background: var(--gold-dim); }
+    .preset-card .name { font-size: 12px; font-weight: 600; color: var(--fg); }
+    .preset-card.active .name { color: var(--gold); }
+    .preset-card .meta { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+    .preheat-row { display: flex; gap: 6px; }
+    .preheat-row input {
+      flex: 1; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+      color: var(--fg); padding: 6px 9px; font-size: 12px; font-family: var(--mono); outline: none;
+    }
+    .preheat-row input:focus { border-color: var(--gold); }
+
+    .logs-section { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 14px; }
+    pre#logs {
+      flex: 1; margin: 0; background: #07090d; border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 10px; overflow-y: auto; font-family: var(--mono); font-size: 10.5px; line-height: 1.45;
+      color: #9fb0cb; white-space: pre-wrap; word-break: break-word;
+    }
+
+    label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+    label.toggle input { accent-color: var(--gold); }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>ANUBIS — MOTEUR HYBRIDE</h1>
-      <div class="sub">Chat OpenAI-compat · La Balance (BM25) · L'Embaumement (KV/GDN) · Le Passeur (CUDA/AVX2)</div>
-    </div>
-    <div id="status" class="sub">SSE: connexion...</div>
-  </header>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">A</div>
+        <div>
+          <h1>ANUBIS</h1>
+          <div class="tag">Hybride CUDA + AVX2 · La Balance · L'Embaumement</div>
+        </div>
+      </div>
 
-  <section class="card">
-    <div class="metrics">
-      <div class="metric"><div class="k">Profil actif</div><div class="v" id="m_preset">—</div></div>
-      <div class="metric"><div class="k">Decode tok/s</div><div class="v" id="m_toks">0.0</div></div>
-      <div class="metric"><div class="k">TTFT (ms)</div><div class="v" id="m_ttft">0.0</div></div>
-      <div class="metric"><div class="k">Hot Expert Hit</div><div class="v" id="m_hit">0%</div></div>
-      <div class="metric"><div class="k">DMA Bubble (ms)</div><div class="v" id="m_dma">0.00</div></div>
-      <div class="metric"><div class="k">VRAM utilisée</div><div class="v" id="m_vram">0 / 0 Mo</div></div>
-      <div class="metric"><div class="k">Temp GPU / CPU</div><div class="v" id="m_temp">—</div></div>
-      <div class="metric"><div class="k">Reclaimer RAM</div><div class="v" id="m_reclaim">idle</div></div>
-    </div>
-  </section>
+      <div class="hud">
+        <div class="pill live">
+          <span class="k">LIVE</span>
+          <span class="v" id="m_toks">0.0 tok/s</span>
+          <svg id="spark" viewBox="0 0 64 20" preserveAspectRatio="none">
+            <polyline id="sparkLine" fill="none" stroke="#eab308" stroke-width="1.6" points="0,19 64,19" />
+          </svg>
+        </div>
+        <div class="pill"><span class="k">TTFT</span><span class="v" id="m_ttft">—</span></div>
+        <div class="pill"><span class="k">VRAM</span><span class="v" id="m_vram">—</span></div>
+        <div class="pill"><span class="k">GPU</span><span class="v" id="m_temp">—</span></div>
+        <div class="pill"><span class="k">PRESET</span><span class="v" id="m_preset">—</span></div>
+        <div class="pill">
+          <span id="sseDot" class="dot"></span>
+          <span class="v" id="sseLabel">SSE</span>
+        </div>
+      </div>
+    </header>
 
-  <div class="layout">
-    <div>
-      <section class="card">
-        <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <div class="sub">CHAT DIRECT (POST /v1/chat/completions · SSE)</div>
-          <div class="row" style="align-items:center;">
-            <label class="sub" style="display:flex;align-items:center;gap:4px;cursor:pointer;">
-              <input type="checkbox" id="thinkToggle" /> Réflexion (&lt;think&gt;)
-            </label>
-            <button class="sec" onclick="clearChat()">Effacer</button>
+    <div class="workspace">
+      <main class="chat-pane">
+        <div class="chat-toolbar">
+          <div class="left">
+            <span id="modelStatus">Prêt</span>
+          </div>
+          <div class="right">
+            <label class="toggle"><input type="checkbox" id="thinkToggle" /> Réflexion (&lt;think&gt;)</label>
+            <button class="btn-ghost" onclick="clearChat()">Nouveau chat</button>
           </div>
         </div>
-        <div id="chatBox" class="chat-box"></div>
-        <div class="row">
-          <textarea id="promptInput" rows="2" placeholder="Pose ta question à Qwen / Anubis... (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"></textarea>
-          <button class="act" id="sendBtn" onclick="sendChat()">Envoyer</button>
-        </div>
-        <div id="status_bar"></div>
-      </section>
-    </div>
 
-    <div>
-      <section class="card">
-        <div class="sub" style="margin-bottom:8px;">CALIBRATION PRESETS (Bascule Atomique)</div>
-        <div id="presets" class="grid"></div>
-      </section>
-
-      <section class="card">
-        <div class="sub">PRÉCHAUFFAGE D'EXPERTS (free_text · debounce 400 ms)</div>
-        <div class="row" style="margin-top:6px;">
-          <input id="freeText" type="text" placeholder="Ex: kernel cuda sm_86, wireshark cve-2025..." />
-          <button class="act" onclick="sendPreheat()">Préchauffer</button>
+        <div id="chatFeed" class="chat-feed">
+          <div id="emptyState" class="empty-state">
+            <h2>Console d'inférence Anubis</h2>
+            <p>Pose une question technique ci-dessous. Tu peux interrompre une génération à tout moment avec <strong>Stop</strong> ou la touche <strong>Échap</strong>.</p>
+          </div>
         </div>
-      </section>
 
-      <section class="card">
-        <div class="row" style="justify-content:space-between; align-items:center;">
-          <div class="sub">LOGS LISIBLES EN DIRECT (/v1/logs)</div>
-          <button class="sec" onclick="refreshLogs()">Rafraîchir</button>
+        <div class="composer-wrap">
+          <div class="composer">
+            <textarea id="promptInput" rows="2" placeholder="Écris ton message... (Entrée pour envoyer · Maj+Entrée nouvelle ligne · Échap pour Stop)"></textarea>
+            <div class="composer-foot">
+              <div class="live-badge" id="liveStat">En attente</div>
+              <div class="btns">
+                <button id="stopBtn" class="btn-stop" onclick="stopChat()">■ Stop</button>
+                <button id="sendBtn" class="btn-send" onclick="sendChat()">Envoyer</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <pre id="logs">Chargement des logs...</pre>
-      </section>
+      </main>
+
+      <aside class="sidebar">
+        <div class="side-section">
+          <div class="side-title"><span>Calibration Presets</span><span id="presetInfo"></span></div>
+          <div id="presets" class="presets-grid"></div>
+        </div>
+
+        <div class="side-section">
+          <div class="side-title"><span>Préchauffage Experts MoE</span></div>
+          <div class="preheat-row">
+            <input id="freeText" type="text" placeholder="Ex: cuda sm_86, wireshark..." />
+            <button class="btn-ghost" onclick="sendPreheat()">Go</button>
+          </div>
+        </div>
+
+        <div class="logs-section">
+          <div class="side-title">
+            <span>Logs Temps Réel (/v1/logs)</span>
+            <button class="btn-ghost" style="padding:2px 8px;font-size:10px;" onclick="refreshLogs()">Sync</button>
+          </div>
+          <pre id="logs">Chargement...</pre>
+        </div>
+      </aside>
     </div>
   </div>
 
@@ -108,40 +259,109 @@
     let activePreset = "";
     let debounceTimer = null;
     let messages = [];
+    let abortCtrl = null;
+    let sparkData = new Array(24).fill(0);
 
-    function appendMsg(role, content) {
-      const box = document.getElementById("chatBox");
-      const div = document.createElement("div");
-      div.className = "msg " + role;
-      div.innerHTML = `<div class="role">${role}</div><div class="body"></div>`;
-      div.querySelector(".body").textContent = content;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-      return div.querySelector(".body");
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderAssistantText(raw) {
+      let thinkHtml = "";
+      let mainText = raw;
+      const openIdx = raw.indexOf("<think>");
+      if (openIdx !== -1) {
+        const closeIdx = raw.indexOf("</think>", openIdx);
+        if (closeIdx !== -1) {
+          const thinkBody = raw.slice(openIdx + 7, closeIdx).trim();
+          mainText = (raw.slice(0, openIdx) + raw.slice(closeIdx + 8)).trimStart();
+          if (thinkBody) {
+            thinkHtml = `<details class="think-block"><summary>Réflexion interne (${thinkBody.length} car.)</summary><div style="margin-top:6px;">${escapeHtml(thinkBody)}</div></details>`;
+          }
+        } else {
+          const thinkBody = raw.slice(openIdx + 7).trim();
+          mainText = raw.slice(0, openIdx);
+          thinkHtml = `<details class="think-block" open><summary>Réflexion en cours...</summary><div style="margin-top:6px;">${escapeHtml(thinkBody)}</div></details>`;
+        }
+      }
+      // Blocs de code ```lang\n...\n```
+      let html = escapeHtml(mainText).replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => `<pre><code>${code}</code></pre>`);
+      html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+      return thinkHtml + html;
+    }
+
+    function updateSpark(val) {
+      sparkData.push(val || 0);
+      if (sparkData.length > 24) sparkData.shift();
+      const max = Math.max(10, ...sparkData);
+      const pts = sparkData.map((v, i) => {
+        const x = (i / (sparkData.length - 1)) * 64;
+        const y = 19 - (v / max) * 17;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      document.getElementById("sparkLine").setAttribute("points", pts);
+    }
+
+    function appendMessage(role, content) {
+      const empty = document.getElementById("emptyState");
+      if (empty) empty.remove();
+      const feed = document.getElementById("chatFeed");
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + role;
+      wrap.innerHTML = `<div class="msg-head"><span>${role === "user" ? "VOUS" : "ANUBIS · " + (activePreset || "model")}</span><span class="msg-meta"></span></div><div class="msg-body"></div>`;
+      const body = wrap.querySelector(".msg-body");
+      body.textContent = content;
+      feed.appendChild(wrap);
+      feed.scrollTop = feed.scrollHeight;
+      return { body, meta: wrap.querySelector(".msg-meta") };
     }
 
     function clearChat() {
+      stopChat();
       messages = [];
-      document.getElementById("chatBox").innerHTML = "";
+      document.getElementById("chatFeed").innerHTML = `<div id="emptyState" class="empty-state"><h2>Nouvelle session</h2><p>Historique effacé. Prêt pour la prochaine requête.</p></div>`;
+      document.getElementById("liveStat").textContent = "En attente";
+    }
+
+    function setGenerating(active) {
+      document.getElementById("sendBtn").disabled = active;
+      document.getElementById("stopBtn").classList.toggle("visible", active);
+      document.getElementById("sseDot").className = "dot " + (active ? "busy" : "ok");
+    }
+
+    function stopChat() {
+      if (abortCtrl) {
+        abortCtrl.abort();
+        abortCtrl = null;
+      }
     }
 
     async function sendChat() {
       const input = document.getElementById("promptInput");
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || abortCtrl) return;
       input.value = "";
-      document.getElementById("sendBtn").disabled = true;
-      document.getElementById("status_bar").textContent = "Génération en cours...";
 
       messages.push({ role: "user", content: text });
-      appendMsg("user", text);
-      const botBody = appendMsg("assistant", "");
+      appendMessage("user", text);
+      const bot = appendMessage("assistant", "");
 
+      abortCtrl = new AbortController();
+      setGenerating(true);
+
+      const t0 = performance.now();
+      let tFirst = 0;
+      let tokenCount = 0;
       let fullReply = "";
+      let aborted = false;
+
+      document.getElementById("liveStat").innerHTML = "Prefill en cours...";
+
       try {
         const res = await fetch("/v1/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: abortCtrl.signal,
           body: JSON.stringify({
             model: "anubis",
             stream: true,
@@ -149,9 +369,11 @@
             messages
           })
         });
+
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -166,29 +388,53 @@
               const obj = JSON.parse(payload);
               const piece = obj.choices?.[0]?.delta?.content || "";
               if (piece) {
+                const now = performance.now();
+                if (tokenCount === 0) tFirst = now;
+                tokenCount++;
                 fullReply += piece;
-                botBody.textContent = fullReply;
-                const box = document.getElementById("chatBox");
-                box.scrollTop = box.scrollHeight;
+                bot.body.innerHTML = renderAssistantText(fullReply);
+
+                const ttftMs = tFirst - t0;
+                const decSec = Math.max(0.001, (now - tFirst) / 1000);
+                const tokS = tokenCount > 1 ? (tokenCount - 1) / decSec : 0;
+                document.getElementById("m_toks").textContent = `${tokS.toFixed(1)} tok/s`;
+                document.getElementById("m_ttft").textContent = `${ttftMs.toFixed(0)} ms`;
+                updateSpark(tokS);
+                document.getElementById("liveStat").innerHTML = `<strong>${tokS.toFixed(1)} tok/s</strong> · ${tokenCount} tokens · TTFT ${ttftMs.toFixed(0)} ms`;
+                bot.meta.textContent = `${tokS.toFixed(1)} tok/s · ${tokenCount} toks`;
+
+                const feed = document.getElementById("chatFeed");
+                feed.scrollTop = feed.scrollHeight;
               }
             } catch (_) {}
           }
         }
-        messages.push({ role: "assistant", content: fullReply });
-        document.getElementById("status_bar").textContent = "Réponse terminée.";
       } catch (e) {
-        botBody.textContent = "[Erreur] " + e.message;
+        if (e.name === "AbortError") {
+          aborted = true;
+          bot.meta.textContent += " · [STOPPÉ]";
+          document.getElementById("liveStat").innerHTML = `Interrompu après <strong>${tokenCount} tokens</strong>`;
+        } else {
+          bot.body.textContent = "[Erreur] " + e.message;
+        }
       } finally {
-        document.getElementById("sendBtn").disabled = false;
+        if (fullReply) messages.push({ role: "assistant", content: fullReply });
+        if (!aborted && tokenCount > 0) {
+          const totalSec = Math.max(0.001, (performance.now() - tFirst) / 1000);
+          const avg = tokenCount > 1 ? (tokenCount - 1) / totalSec : 0;
+          document.getElementById("liveStat").innerHTML = `Terminé · <strong>${avg.toFixed(1)} tok/s</strong> · ${tokenCount} tokens`;
+        }
+        abortCtrl = null;
+        setGenerating(false);
         refreshLogs();
       }
     }
 
     document.getElementById("promptInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        sendChat();
-      }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && abortCtrl) { stopChat(); }
     });
 
     async function loadPresets() {
@@ -199,9 +445,8 @@
       el.innerHTML = "";
       (data.presets || []).forEach(p => {
         const btn = document.createElement("button");
-        btn.className = "preset-btn" + (p.id === activePreset ? " active" : "");
-        btn.innerHTML = `<div class="preset-title">${p.name}</div>
-          <div class="preset-desc">Top-K:${p.active_experts_top_k} · VRAM:${p.expert_vram_budget_mb} Mo · ${p.thermal.power_profile}</div>`;
+        btn.className = "preset-card" + (p.id === activePreset ? " active" : "");
+        btn.innerHTML = `<div class="name">${p.name}</div><div class="meta">K=${p.active_experts_top_k} · ${p.expert_vram_budget_mb}M · ${p.thermal.power_profile}</div>`;
         btn.onclick = () => activatePreset(p.id);
         el.appendChild(btn);
       });
@@ -214,7 +459,7 @@
         body: JSON.stringify({ preset_id: id })
       });
       const out = await res.json();
-      document.getElementById("status_bar").textContent = `Preset '${id}' activé en ${out.switch_ms?.toFixed(2)} ms (experts: ${out.promoted_experts})`;
+      document.getElementById("presetInfo").textContent = `${out.switch_ms?.toFixed(1)} ms`;
       await loadPresets();
       refreshLogs();
     }
@@ -228,7 +473,7 @@
         body: JSON.stringify({ mode: "free_text", text, vram_budget_mb: 1400 })
       });
       const out = await res.json();
-      document.getElementById("status_bar").textContent = `Préchauffage (${out.resolved_profile}): ${out.promoted_experts} experts en ${out.duration_ms?.toFixed(2)} ms`;
+      document.getElementById("modelStatus").textContent = `Preheat ${out.resolved_profile}: ${out.promoted_experts} experts (${out.duration_ms?.toFixed(1)} ms)`;
       refreshLogs();
     }
 
@@ -249,25 +494,31 @@
 
     function connectTelemetry() {
       const es = new EventSource("/v1/telemetry/stream");
-      es.onopen = () => document.getElementById("status").textContent = "SSE: connecté";
-      es.onerror = () => document.getElementById("status").textContent = "SSE: reconnexion...";
+      es.onopen = () => {
+        document.getElementById("sseDot").className = "dot ok";
+        document.getElementById("sseLabel").textContent = "LIVE";
+      };
+      es.onerror = () => {
+        document.getElementById("sseDot").className = "dot";
+        document.getElementById("sseLabel").textContent = "OFF";
+      };
       es.onmessage = (ev) => {
         const s = JSON.parse(ev.data);
-        document.getElementById("m_preset").textContent = `${s.active_preset} (${s.power_profile})`;
-        document.getElementById("m_toks").textContent = (s.decode_tok_per_s || 0).toFixed(1);
-        document.getElementById("m_ttft").textContent = (s.ttft_ms || 0).toFixed(2);
-        document.getElementById("m_hit").textContent = ((s.hot_expert_hit_ratio || 0) * 100).toFixed(1) + "%";
-        document.getElementById("m_dma").textContent = (s.dma_bubble_ms || 0).toFixed(2);
-        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)} / ${s.vram_budget_mb || 0} Mo`;
-        document.getElementById("m_temp").textContent = `${(s.gpu_temp_c || 0).toFixed(0)}°C / ${(s.cpu_temp_c || 0).toFixed(0)}°C` + (s.thermal_throttled ? " [THROTTLE]" : "");
-        document.getElementById("m_reclaim").textContent = `${s.reclaimer_status} (${(s.ram_reclaimed_mb || 0).toFixed(0)} Mo)`;
+        if (!abortCtrl && s.decode_tok_per_s > 0) {
+          document.getElementById("m_toks").textContent = `${s.decode_tok_per_s.toFixed(1)} tok/s`;
+          updateSpark(s.decode_tok_per_s);
+        }
+        if (s.ttft_ms > 0) document.getElementById("m_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
+        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)}/${s.vram_budget_mb || 0}M`;
+        document.getElementById("m_temp").textContent = `${(s.gpu_temp_c || 0).toFixed(0)}°C` + (s.thermal_throttled ? "!" : "");
+        document.getElementById("m_preset").textContent = s.active_preset || "—";
       };
     }
 
     loadPresets();
     connectTelemetry();
     refreshLogs();
-    setInterval(refreshLogs, 4000);
+    setInterval(refreshLogs, 3500);
   </script>
 </body>
 </html>
