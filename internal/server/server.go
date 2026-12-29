@@ -298,6 +298,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		curMsgs := msgs
 		curPrompt := formattedPrompt
+		seenCalls := make(map[string]bool)
 
 		for step := 0; step < maxSteps; step++ {
 			res, err := s.passeur.GenerateStream(r.Context(), promptTokens, curPrompt, preset, req.MaxTokens, emitPiece)
@@ -321,7 +322,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 
 			var toolRespBuf strings.Builder
+			executedNew := false
 			for _, tc := range calls {
+				sigBytes, _ := json.Marshal(tc)
+				sig := string(sigBytes)
+				if seenCalls[sig] {
+					continue
+				}
+				seenCalls[sig] = true
+				executedNew = true
+
 				_ = emitPiece(fmt.Sprintf("\n\n> **[Agent · `%s`]**\n", tc.Name))
 				out := s.agentRunner.Execute(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools)
 				log.Printf("[Agent] tool=%s out_bytes=%d", tc.Name, len(out))
@@ -332,7 +342,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				_ = emitPiece("```\n" + preview + "\n```\n\n")
 				fmt.Fprintf(&toolRespBuf, "<tool_response name=%q>\n%s\n</tool_response>\n", tc.Name, out)
 			}
+			if !executedNew {
+				// Évite toute boucle infinie si le modèle répète un appel déjà exécuté
+				break
+			}
 
+			toolRespBuf.WriteString("\nTu as reçu le résultat de l'outil ci-dessus. Réponds maintenant directement à l'utilisateur sans rappeler le même outil.")
 			curMsgs = append(curMsgs,
 				balance.Message{Role: "assistant", Content: res.Text},
 				balance.Message{Role: "user", Content: toolRespBuf.String()},
