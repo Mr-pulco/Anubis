@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,12 @@ type Passeur struct {
 	// L'Embaumement incrémental : conserve les tokens déjà présents dans le KV/GDN actif
 	kvTokens []int32
 
+	// Worker dédié verrouillé sur un seul OS thread (runtime.LockOSThread) :
+	// garantit que TOUS les appels CUDA/llama.dll s'exécutent sur le même thread TLS
+	// (élimine définitivement "CUDA error: invalid device context").
+	cudaJobs chan func()
+	cudaDone chan struct{}
+
 	// Fallback Go pur si anubis_core.dll non présent
 	fallbackStats CoreStats
 }
@@ -93,7 +100,10 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 		tokenizer:    tok,
 		markovMatrix: make(map[uint32]map[uint32]uint32),
 		shadowFreq:   make(map[uint32]uint64),
+		cudaJobs:     make(chan func()),
+		cudaDone:     make(chan struct{}),
 	}
+	go p.runCUDAWorker()
 	p.vramBudgetMB.Store(cfg.VRAMBudgetMB)
 	p.contextCap.Store(16384)
 
@@ -132,12 +142,15 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 			if cfg.ModelPath != "" && p.sidecar == nil {
 				nCtx := cfg.ContextSize
 				if nCtx == 0 {
-					nCtx = 4096
+					nCtx = 12288
 				}
 				log.Printf("[Passeur] Chargement du modèle GGUF : %s (n_gpu_layers=%d, n_ctx=%d, threads=%d)",
 					cfg.ModelPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
 				stopSpin := startLoadSpinner(filepath.Base(cfg.ModelPath))
-				loadErr := bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
+				var loadErr error
+				p.onCUDAThread(func() {
+					loadErr = bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
+				})
 				elapsed := stopSpin()
 				if loadErr != nil {
 					log.Printf("[Passeur] Échec chargement llama.dll (%s) : %v (bascule sur moteur AVX2/CUDA natif)", elapsed.Round(100*time.Millisecond), loadErr)
@@ -184,6 +197,24 @@ func startLoadSpinner(label string) func() time.Duration {
 	}
 }
 
+func (p *Passeur) runCUDAWorker() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for fn := range p.cudaJobs {
+		fn()
+	}
+	close(p.cudaDone)
+}
+
+func (p *Passeur) onCUDAThread(fn func()) {
+	done := make(chan struct{})
+	p.cudaJobs <- func() {
+		defer close(done)
+		fn()
+	}
+	<-done
+}
+
 func (p *Passeur) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -192,8 +223,16 @@ func (p *Passeur) Close() {
 		p.sidecar = nil
 	}
 	if p.bridge != nil {
-		p.bridge.Shutdown()
+		b := p.bridge
 		p.bridge = nil
+		p.onCUDAThread(func() {
+			b.Shutdown()
+		})
+	}
+	if p.cudaJobs != nil {
+		close(p.cudaJobs)
+		<-p.cudaDone
+		p.cudaJobs = nil
 	}
 }
 
@@ -444,6 +483,26 @@ func (p *Passeur) GenerateStream(
 }
 
 func (p *Passeur) generateWithLlama(
+	ctx context.Context,
+	promptText string,
+	preset engine.CalibrationPreset,
+	maxTokens int,
+	topK, threads uint32,
+	onToken func(piece string) error,
+	tStart time.Time,
+) (GenerateResult, error) {
+	// Exécution complète sur l'OS thread CUDA dédié (runtime.LockOSThread)
+	var (
+		res    GenerateResult
+		genErr error
+	)
+	p.onCUDAThread(func() {
+		res, genErr = p.generateWithLlamaOnThread(ctx, promptText, preset, maxTokens, topK, threads, onToken, tStart)
+	})
+	return res, genErr
+}
+
+func (p *Passeur) generateWithLlamaOnThread(
 	ctx context.Context,
 	promptText string,
 	preset engine.CalibrationPreset,
