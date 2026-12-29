@@ -34,6 +34,7 @@ type Server struct {
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
 	companion   *companion.Tracker
+	widget      *widgetProc
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -62,6 +63,7 @@ func New(
 		reclaimer: rec,
 		telemetry: tel,
 		companion: companion.NewTracker(),
+		widget:    newWidgetProc(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -98,6 +100,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("POST /v1/companion/tick", s.handleCompanionTick)
+	s.mux.HandleFunc("POST /v1/companion/widget", s.handleCompanionWidget)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -820,6 +823,22 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {
+	if s.widget == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "widget indisponible"})
+		return
+	}
+	baseURL := "http://" + r.Host
+	if r.Host == "" {
+		baseURL = "http://127.0.0.1:8080"
+	}
+	if err := s.widget.Launch(baseURL); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "launched"})
+}
+
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
 	if !s.flags.EnableUI {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "UI désactivée (activer avec --enable-ui)"})
@@ -845,8 +864,18 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		close(errCh)
 	}()
 
+	if s.flags.EnableUI && s.widget != nil {
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			_ = s.widget.Launch("http://" + addr)
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
+		if s.widget != nil {
+			s.widget.Close()
+		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		if err := httpSrv.Shutdown(shutCtx); err != nil {

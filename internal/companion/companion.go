@@ -69,18 +69,18 @@ func (t *Tracker) ShouldReact(app, title string, gpuTemp, cpuTemp float64, force
 	case thermalCrit:
 		reason = "alerte thermique"
 		t.lastThermalAt = now
-	case t.burstCount > 0 && app != "" && !t.lastCommentAt.IsZero() && now.Sub(t.lastCommentAt) < 40*time.Second:
+	case t.burstCount > 0 && app != "" && !t.lastCommentAt.IsZero() && now.Sub(t.lastCommentAt) < 25*time.Second:
 		reason = "rebond"
 	case app != "" && !strings.EqualFold(app, t.lastApp):
-		if t.lastApp == "" || t.rng.Float64() < 0.72 {
+		if t.lastApp == "" || t.rng.Float64() < 0.85 {
 			reason = "changement d'application"
 		}
-	case title != "" && title != t.lastTitle && now.Sub(t.lastCommentAt) >= 60*time.Second:
-		if t.rng.Float64() < 0.55 {
+	case title != "" && title != t.lastTitle && now.Sub(t.lastCommentAt) >= 18*time.Second:
+		if t.rng.Float64() < 0.75 {
 			reason = "changement d'activité"
 		}
-	case app != "" && now.Sub(t.lastCommentAt) >= 180*time.Second:
-		if t.rng.Float64() < 0.45 {
+	case app != "" && now.Sub(t.lastCommentAt) >= 30*time.Second:
+		if t.rng.Float64() < 0.70 {
 			reason = "session prolongée"
 		}
 	}
@@ -107,19 +107,19 @@ func (t *Tracker) Record(app, title, comment string) {
 		}
 	}
 
-	// Cadence organique : parfois il enchaîne (rebond 14-30s, max 1-2 fois), parfois normal (90-210s), parfois calme (4-7 min).
+	// Cadence vive et naturelle : parfois il enchaîne (6-14s), en temps normal (15-34s), parfois plus calme (40-75s).
 	roll := t.rng.Float64()
 	var wait time.Duration
 	switch {
-	case roll < 0.22 && t.burstCount < 2:
+	case roll < 0.25 && t.burstCount < 2:
 		t.burstCount++
-		wait = time.Duration(14+t.rng.Intn(17)) * time.Second
-	case roll < 0.75:
+		wait = time.Duration(6+t.rng.Intn(9)) * time.Second
+	case roll < 0.80:
 		t.burstCount = 0
-		wait = time.Duration(90+t.rng.Intn(121)) * time.Second
+		wait = time.Duration(15+t.rng.Intn(20)) * time.Second
 	default:
 		t.burstCount = 0
-		wait = time.Duration(240+t.rng.Intn(181)) * time.Second
+		wait = time.Duration(40+t.rng.Intn(36)) * time.Second
 	}
 	t.nextAllowedAt = now.Add(wait)
 }

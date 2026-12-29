@@ -23,7 +23,7 @@ func TestTrackerCooldownAndTrigger(t *testing.T) {
 
 	ok, _ = tr.ShouldReact("brave", "YouTube", 55, 70, false)
 	if ok {
-		t.Fatal("ne devrait pas réagir immédiatement pendant la fenêtre de repos aléatoire (min 14s)")
+		t.Fatal("ne devrait pas réagir immédiatement pendant la fenêtre de repos aléatoire (min 6s)")
 	}
 	ok, _ = tr.ShouldReact("brave", "YouTube", 55, 70, true)
 	if !ok {
