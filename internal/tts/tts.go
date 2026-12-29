@@ -41,18 +41,16 @@ type Voice struct {
 	Lang   string `json:"lang"`
 }
 
-// AvailableVoices liste les voix neurales disponibles pour tous les navigateurs.
+// AvailableVoices liste les voix locales Supertonic (44.1 kHz, français natif, zéro cloud).
 func AvailableVoices() []Voice {
 	return []Voice{
-		{ID: "kokoro_anubis", Label: "Anubis (Kokoro Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
-		{ID: "kokoro_george", Label: "George (Kokoro Local · Grave FR)", Gender: "male", Lang: "fr-FR"},
-		{ID: "kokoro_siwis", Label: "Siwis (Kokoro Local · Féminin FR)", Gender: "female", Lang: "fr-FR"},
-		{ID: "fr-FR-HenriNeural", Label: "Henri (Cloud Edge · Masculin FR)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-FR-RemyMultilingualNeural", Label: "Rémy (Cloud Edge · Polyglotte)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-CA-AntoineNeural", Label: "Antoine (Cloud Edge · Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CA-JeanNeural", Label: "Jean (Cloud Edge · Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CH-FabriceNeural", Label: "Fabrice (Cloud Edge · Suisse)", Gender: "male", Lang: "fr-CH"},
-		{ID: "fr-FR-DeniseNeural", Label: "Denise (Cloud Edge · Féminin FR)", Gender: "female", Lang: "fr-FR"},
+		{ID: "st_M3", Label: "Anubis M3 (Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "st_M1", Label: "Marcus M1 (Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "st_M2", Label: "Léon M2 (Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "st_M4", Label: "Nils M4 (Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "st_M5", Label: "Gaspard M5 (Local · Grave FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "st_F1", Label: "Iris F1 (Local · Féminin FR)", Gender: "female", Lang: "fr-FR"},
+		{ID: "st_F2", Label: "Camille F2 (Local · Féminin FR)", Gender: "female", Lang: "fr-FR"},
 	}
 }
 
@@ -62,7 +60,7 @@ func isAllowedVoice(id string) string {
 			return v.ID
 		}
 	}
-	return "kokoro_anubis"
+	return "st_M3"
 }
 
 func generateUUID() string {
@@ -89,73 +87,50 @@ func generateMUID() string {
 }
 
 const ttsWorkerScript = `
-import asyncio, base64, io, json, os, sys
-import edge_tts
+import asyncio, base64, io, json, sys
+import numpy as np
+import soundfile as sf
+import supertonic
 
-kokoro_engine = None
-kokoro_voices = {}
-kokoro_model = os.environ.get("ANUBIS_KOKORO_MODEL", os.path.join(".anubis_data", "voices", "kokoro-v1.0.int8.onnx"))
-kokoro_bin = os.environ.get("ANUBIS_KOKORO_VOICES", os.path.join(".anubis_data", "voices", "voices-v1.0.bin"))
+st_tts = supertonic.TTS(auto_download=False)
+st_styles = {name: st_tts.get_voice_style(name) for name in st_tts.voice_style_names}
+# Warm-up ONNX Runtime
+st_tts.synthesize("Bonjour.", voice_style=st_styles.get("M3", next(iter(st_styles.values()))), total_steps=6, speed=1.05, lang="fr")
 
-if os.path.exists(kokoro_model) and os.path.exists(kokoro_bin):
-    try:
-        import soundfile as sf
-        from kokoro_onnx import Kokoro
-        kokoro_engine = Kokoro(kokoro_model, kokoro_bin)
-        siwis = kokoro_engine.get_voice_style("ff_siwis")
-        onyx = kokoro_engine.get_voice_style("am_onyx")
-        george = kokoro_engine.get_voice_style("bm_george")
-        kokoro_voices["kokoro_anubis"] = 0.65 * onyx + 0.35 * siwis
-        kokoro_voices["kokoro_george"] = 0.70 * george + 0.30 * siwis
-        kokoro_voices["kokoro_siwis"] = siwis
-        # Warm-up ONNX Runtime
-        kokoro_engine.create("Bonjour.", voice=kokoro_voices["kokoro_anubis"], speed=1.0, lang="fr-fr")
-    except Exception:
-        kokoro_engine = None
-
-def parse_kokoro_speed(rate_str):
+def parse_speed(rate_str):
     try:
         val = int(str(rate_str).replace("%", "").replace("+", "").strip())
-        return max(0.65, min(1.55, 1.0 + (val / 100.0)))
+        return max(0.65, min(1.55, 1.05 + (val / 100.0)))
     except Exception:
-        return 1.0
+        return 1.05
 
-def parse_kokoro_pitch_factor(pitch_str):
+def parse_pitch_factor(pitch_str):
     try:
         hz = int(str(pitch_str).replace("Hz", "").replace("hz", "").replace("+", "").strip())
-        # -30Hz..+30Hz -> environ -3.5..+3.5 demi-tons
         semi = max(-4.5, min(4.5, hz / 8.0))
         return 2.0 ** (semi / 12.0)
     except Exception:
         return 1.0
 
-def synth_kokoro(text, voice_id, rate_str, pitch_str):
-    import numpy as np
-    import soundfile as sf
-    style = kokoro_voices.get(voice_id, kokoro_voices.get("kokoro_anubis"))
-    base_speed = parse_kokoro_speed(rate_str)
-    pf = parse_kokoro_pitch_factor(pitch_str)
-    gen_speed = max(0.55, min(1.85, base_speed / pf))
-    samples, sr = kokoro_engine.create(text, voice=style, speed=gen_speed, lang="fr-fr")
+def synth_supertonic(text, voice_id, rate_str, pitch_str):
+    style_name = voice_id.replace("st_", "") if voice_id.startswith("st_") else "M3"
+    style = st_styles.get(style_name, st_styles.get("M3"))
+    base_speed = parse_speed(rate_str)
+    pf = parse_pitch_factor(pitch_str)
+    gen_speed = max(0.65, min(1.75, base_speed / pf))
+    wav, _ = st_tts.synthesize(text, voice_style=style, total_steps=6, speed=gen_speed, silence_duration=0.15, lang="fr")
+    samples = wav[0].astype(np.float32)
     if abs(pf - 1.0) > 0.01 and len(samples) > 16:
         new_len = max(16, int(round(len(samples) / pf)))
         x_old = np.linspace(0.0, 1.0, len(samples), endpoint=False)
         x_new = np.linspace(0.0, 1.0, new_len, endpoint=False)
         samples = np.interp(x_new, x_old, samples).astype(np.float32)
     buf = io.BytesIO()
-    sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
+    sf.write(buf, samples, st_tts.sample_rate, format="WAV", subtype="PCM_16")
     return buf.getvalue()
 
-async def synth_edge(text, voice, rate, pitch):
-    comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
-    chunks = []
-    async for msg in comm.stream():
-        if msg["type"] == "audio":
-            chunks.append(msg["data"])
-    return b"".join(chunks)
-
 async def main():
-    sys.stdout.write(json.dumps({"ready": True, "kokoro": kokoro_engine is not None}) + "\n")
+    sys.stdout.write(json.dumps({"ready": True, "engine": "supertonic"}) + "\n")
     sys.stdout.flush()
     loop = asyncio.get_running_loop()
     while True:
@@ -167,15 +142,8 @@ async def main():
             continue
         try:
             req = json.loads(line)
-            v = req["voice"]
-            if v.startswith("kokoro_") and kokoro_engine is not None:
-                wav = await loop.run_in_executor(None, synth_kokoro, req["text"], v, req["rate"], req["pitch"])
-                sys.stdout.write(json.dumps({"data": base64.b64encode(wav).decode("ascii"), "mime": "audio/wav"}) + "\n")
-            else:
-                if v.startswith("kokoro_"):
-                    v = "fr-FR-HenriNeural"
-                mp3 = await synth_edge(req["text"], v, req["rate"], req["pitch"])
-                sys.stdout.write(json.dumps({"data": base64.b64encode(mp3).decode("ascii"), "mime": "audio/mpeg"}) + "\n")
+            wav = await loop.run_in_executor(None, synth_supertonic, req["text"], req["voice"], req["rate"], req["pitch"])
+            sys.stdout.write(json.dumps({"data": base64.b64encode(wav).decode("ascii"), "mime": "audio/wav"}) + "\n")
         except Exception as e:
             sys.stdout.write(json.dumps({"error": str(e)}) + "\n")
         sys.stdout.flush()
@@ -210,11 +178,7 @@ func (w *persistentTTS) ensureStarted(ctx context.Context) error {
 		args = append([]string{"-3"}, args...)
 	}
 	cmd := exec.Command(py, args...)
-	env := append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
-	if modelPath, voicesPath := findKokoroPaths(); modelPath != "" && voicesPath != "" {
-		env = append(env, "ANUBIS_KOKORO_MODEL="+modelPath, "ANUBIS_KOKORO_VOICES="+voicesPath)
-	}
-	cmd.Env = env
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
