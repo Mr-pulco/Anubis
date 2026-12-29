@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,15 +136,52 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 				}
 				log.Printf("[Passeur] Chargement du modèle GGUF : %s (n_gpu_layers=%d, n_ctx=%d, threads=%d)",
 					cfg.ModelPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
-				if loadErr := bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads); loadErr != nil {
-					log.Printf("[Passeur] Échec chargement llama.dll : %v (bascule sur moteur AVX2/CUDA natif)", loadErr)
+				stopSpin := startLoadSpinner(filepath.Base(cfg.ModelPath))
+				loadErr := bridge.LoadModel(cfg.ModelPath, cfg.LlamaDLLPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
+				elapsed := stopSpin()
+				if loadErr != nil {
+					log.Printf("[Passeur] Échec chargement llama.dll (%s) : %v (bascule sur moteur AVX2/CUDA natif)", elapsed.Round(100*time.Millisecond), loadErr)
 				} else {
-					log.Printf("[Passeur] Modèle GGUF chargé avec succès via llama.dll")
+					log.Printf("[Passeur] Modèle GGUF chargé en %s via llama.dll (MTP in-process actif)", elapsed.Round(100*time.Millisecond))
 				}
 			}
 		}
 	}
 	return p, nil
+}
+
+func startLoadSpinner(label string) func() time.Duration {
+	t0 := time.Now()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+		barWidth := 18
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		i := 0
+		for {
+			select {
+			case <-done:
+				fmt.Fprintf(os.Stderr, "\r%-80s\r", "")
+				return
+			case <-tick.C:
+				pos := i % (barWidth * 2)
+				if pos >= barWidth {
+					pos = barWidth*2 - 1 - pos
+				}
+				bar := strings.Repeat("─", pos) + "━━" + strings.Repeat("─", barWidth-pos)
+				fmt.Fprintf(os.Stderr, "\r %s Chargement %s [%s] %.1fs ", frames[i%len(frames)], label, bar, time.Since(t0).Seconds())
+				i++
+			}
+		}
+	}()
+	return func() time.Duration {
+		close(done)
+		<-stopped
+		return time.Since(t0)
+	}
 }
 
 func (p *Passeur) Close() {

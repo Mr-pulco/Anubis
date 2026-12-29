@@ -310,7 +310,11 @@ func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]i
 	if len(inputTokens) == 0 {
 		return nil, nil
 	}
-	out := make([]int32, len(inputTokens))
+	outCap := len(inputTokens)
+	if outCap < 4 {
+		outCap = 4 // MTP in-process peut accepter 2+ tokens même quand len(inputTokens)==1
+	}
+	out := make([]int32, outCap)
 	var accepted uint32
 	tempMilli := uint32(temp * 1000.0)
 
@@ -328,6 +332,9 @@ func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]i
 	)
 	if int32(r) != 0 {
 		return nil, fmt.Errorf("anubis_decode_speculative erreur ABI %d", int32(r))
+	}
+	if int(accepted) > len(out) {
+		accepted = uint32(len(out))
 	}
 	return out[:accepted], nil
 }
