@@ -11,6 +11,7 @@ import (
 
 	"anubis/internal/agent"
 	"anubis/internal/balance"
+	"anubis/internal/companion"
 	"anubis/internal/embaumement"
 	"anubis/internal/engine"
 	"anubis/internal/passeur"
@@ -32,6 +33,7 @@ type Server struct {
 	telemetry   *telemetry.Collector
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
+	companion   *companion.Tracker
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -59,6 +61,7 @@ func New(
 		presets:   pm,
 		reclaimer: rec,
 		telemetry: tel,
+		companion: companion.NewTracker(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -94,6 +97,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /v1/tts/voices", s.handleTTSVoices)
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
+	s.mux.HandleFunc("POST /v1/companion/tick", s.handleCompanionTick)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -741,6 +745,77 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(audio)
+}
+
+func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
+	if s.companion == nil || s.telemetry.IsActive() {
+		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": "busy"})
+		return
+	}
+	force := r.URL.Query().Get("force") == "1"
+	app, title := companion.ObserveForeground()
+	snap := s.telemetry.Snapshot()
+
+	react, reason := s.companion.ShouldReact(app, title, snap.GPUTempC, snap.CPUTempC, force)
+	if !react {
+		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": reason})
+		return
+	}
+
+	voicePreset, ok := s.presets.Get("anubis_voice")
+	if !ok {
+		voicePreset = s.presets.Active()
+	}
+	voicePreset.Thinking.ThinkingBudgetTokens = 0
+	voicePreset.Thinking.MaxOutputTokens = 72
+	voicePreset.Sampling.Temperature = 0.72
+	voicePreset.Sampling.TopP = 0.90
+
+	recent := s.companion.RecentComments()
+	avoidStr := ""
+	if len(recent) > 0 {
+		avoidStr = "\nNe répète pas ces remarques déjà dites : " + strings.Join(recent, " | ")
+	}
+
+	userObs := fmt.Sprintf(
+		"Activité PC actuelle : application='%s', fenêtre='%s', GPU=%.0f°C, CPU=%.0f°C, raison=%s.%s\n"+
+			"Fais un seul commentaire spontané (1 à 2 phrases très courtes, max 25 mots), comme un pote un peu sarcastique mais utile qui observe ton écran. Français pur, sans anglicisme ni guillemets.",
+		app, title, snap.GPUTempC, snap.CPUTempC, reason, avoidStr,
+	)
+	msgs := []balance.Message{
+		{Role: "system", Content: voicePreset.SystemPrompt},
+		{Role: "user", Content: userObs},
+	}
+	formatted := formatChatML(msgs, false)
+	toks := s.tokenizer.Encode(formatted)
+
+	s.telemetry.SetActive(true)
+	res, err := s.passeur.GenerateStream(r.Context(), toks, formatted, voicePreset, 72, nil)
+	s.telemetry.SetActive(false)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": err.Error()})
+		return
+	}
+
+	txt := res.Text
+	if idx := strings.LastIndex(txt, "</think>"); idx != -1 {
+		txt = txt[idx+len("</think>"):]
+	}
+	txt = strings.Trim(strings.TrimSpace(txt), `"'«»`)
+	if txt == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": "empty"})
+		return
+	}
+
+	s.companion.Record(app, title, txt)
+	log.Printf("[Companion] app=%s reason=%s -> %q", app, reason, txt)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"speak":  true,
+		"text":   txt,
+		"app":    app,
+		"title":  title,
+		"reason": reason,
+	})
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {

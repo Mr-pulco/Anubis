@@ -801,6 +801,7 @@
     </svg>
     <div class="mascot-bar">
       <span id="mascotState" class="mascot-state">VEILLE</span>
+      <button id="btnCompanion" class="mascot-btn" onclick="toggleCompanion(event)" title="Commentaires autonomes sur ton activité PC">Compagnon</button>
       <button id="btnVoice" class="mascot-btn" onclick="toggleVoice(event)" title="Activer/couper la voix d'Anubis">Voix OFF</button>
     </div>
   </div>
@@ -1218,7 +1219,7 @@
                 bot.wrap.dataset.raw = fullReply;
                 bot.bubble.innerHTML = renderAssistant(fullReply);
 
-                if (voiceEnabled) {
+                if (voiceEnabled && speakChatReplies) {
                   speechBuf += piece;
                   const trimmedBuf = speechBuf.trimStart();
                   const cut = (trimmedBuf.length >= 10 && speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/))
@@ -1255,7 +1256,7 @@
         }
       } finally {
         if (fullReply) messages.push({ role: "assistant", content: fullReply });
-        if (voiceEnabled && !aborted && speechBuf.trim()) {
+        if (voiceEnabled && speakChatReplies && !aborted && speechBuf.trim()) {
           speakText(speechBuf);
           speechBuf = "";
         }
@@ -1380,9 +1381,12 @@
           <input id="voiceRateSlider" type="range" min="-40" max="50" step="5" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
           <div class="hw-row" style="margin-top:4px;"><span class="hw-k">Pitch voix</span><span class="hw-v" id="voicePitchVal">+0Hz</span></div>
           <input id="voicePitchSlider" type="range" min="-30" max="30" step="2" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
+          <label class="toggle" style="margin-top:8px; font-size:11px;"><input type="checkbox" id="chkSpeakChat" onchange="onSpeakChatChange()" /> Lire aussi les messages du chat</label>
         </div>`;
       populateVoiceSelect();
       syncVoiceTuneUI();
+      const chk = document.getElementById("chkSpeakChat");
+      if (chk) chk.checked = speakChatReplies;
     }
 
     function renderAgentTrace() {
@@ -1555,6 +1559,8 @@
 
     // === VOIX NEURALE SERVEUR (/v1/tts) + FALLBACK NAVIGATEUR ===
     let voiceEnabled = localStorage.getItem("anubis_voice") === "1";
+    let companionEnabled = localStorage.getItem("anubis_companion") !== "0";
+    let speakChatReplies = localStorage.getItem("anubis_speak_chat") === "1";
     let bubbleTimer = null;
     let neuralVoices = [];
     let selectedNeuralVoice = localStorage.getItem("anubis_neural_voice") || "st_M3";
@@ -1567,11 +1573,31 @@
 
     function refreshVoiceBtn() {
       const btn = document.getElementById("btnVoice");
-      if (!btn) return;
-      btn.classList.toggle("active", voiceEnabled);
-      btn.textContent = voiceEnabled ? "Voix ON" : "Voix OFF";
+      if (btn) {
+        btn.classList.toggle("active", voiceEnabled);
+        btn.textContent = voiceEnabled ? "Voix ON" : "Voix OFF";
+      }
+      const cbtn = document.getElementById("btnCompanion");
+      if (cbtn) {
+        cbtn.classList.toggle("active", companionEnabled);
+        cbtn.textContent = companionEnabled ? "Veille ON" : "Veille OFF";
+      }
     }
     refreshVoiceBtn();
+
+    function toggleCompanion(e) {
+      if (e) e.stopPropagation();
+      companionEnabled = !companionEnabled;
+      localStorage.setItem("anubis_companion", companionEnabled ? "1" : "0");
+      refreshVoiceBtn();
+      showMascotBubble(companionEnabled ? "Compagnon actif : j'observe quand ça bouge." : "Compagnon en pause.", 3000);
+    }
+
+    function onSpeakChatChange() {
+      const chk = document.getElementById("chkSpeakChat");
+      speakChatReplies = !!(chk && chk.checked);
+      localStorage.setItem("anubis_speak_chat", speakChatReplies ? "1" : "0");
+    }
 
     async function loadNeuralVoices() {
       try {
@@ -1775,19 +1801,34 @@
     }
 
     let lastTelemetrySnap = { tok: 0, gpu: 0, cpu: 0 };
-    function interactAnubis() {
-      const gpu = lastTelemetrySnap.gpu ? `${lastTelemetrySnap.gpu.toFixed(0)}°C` : "—";
-      const cpu = lastTelemetrySnap.cpu ? `${lastTelemetrySnap.cpu.toFixed(0)}°C` : "—";
-      const tok = lastTelemetrySnap.tok ? `${lastTelemetrySnap.tok.toFixed(1)} tok/s` : "prêt";
-      const lines = [
-        `Preset ${activePreset || "anubis"} · ${tok}. GPU ${gpu}, CPU ${cpu}.`,
-        `Je veille sur tes tenseurs. Active "Voix ON" si tu veux que je lise mes réponses.`,
-        `Double-clique sur moi pour me réduire, ou glisse-moi où tu veux.`
-      ];
-      const msg = lines[Math.floor(Math.random() * lines.length)];
-      showMascotBubble(msg, 5000);
-      if (voiceEnabled) speakText(msg, true);
+    let companionBusy = false;
+
+    async function runCompanionTick(force = false) {
+      if (companionBusy || abortCtrl) return;
+      if (!force && !companionEnabled) return;
+      companionBusy = true;
+      try {
+        const res = await fetch("/v1/companion/tick" + (force ? "?force=1" : ""), { method: "POST" });
+        const data = await res.json();
+        if (data.speak && data.text) {
+          showMascotBubble(data.text, 8500);
+          if (voiceEnabled) speakText(data.text, true);
+        } else if (force) {
+          const gpu = lastTelemetrySnap.gpu ? `${lastTelemetrySnap.gpu.toFixed(0)}°C` : "—";
+          const cpu = lastTelemetrySnap.cpu ? `${lastTelemetrySnap.cpu.toFixed(0)}°C` : "—";
+          const msg = `Je veille au grain. Carte graphique ${gpu}, processeur ${cpu}.`;
+          showMascotBubble(msg, 4500);
+          if (voiceEnabled) speakText(msg, true);
+        }
+      } catch (_) {}
+      companionBusy = false;
     }
+
+    function interactAnubis() {
+      runCompanionTick(true);
+    }
+
+    setInterval(() => runCompanionTick(false), 25000);
 
     // === PERSONNAGE ANUBIS DÉPLAÇABLE ===
     (function initMascotDrag() {
