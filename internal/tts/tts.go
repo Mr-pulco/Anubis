@@ -44,14 +44,15 @@ type Voice struct {
 // AvailableVoices liste les voix neurales disponibles pour tous les navigateurs.
 func AvailableVoices() []Voice {
 	return []Voice{
-		{ID: "fr_FR-tom-medium", Label: "Tom (Homme · Local Ultra-rapide)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-FR-HenriNeural", Label: "Henri (Homme · Cloud Edge)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-FR-RemyMultilingualNeural", Label: "Rémy (Homme · Cloud Polyglotte)", Gender: "male", Lang: "fr-FR"},
-		{ID: "fr-CA-AntoineNeural", Label: "Antoine (Homme · Cloud Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CA-JeanNeural", Label: "Jean (Homme · Cloud Québec)", Gender: "male", Lang: "fr-CA"},
-		{ID: "fr-CH-FabriceNeural", Label: "Fabrice (Homme · Cloud Suisse)", Gender: "male", Lang: "fr-CH"},
-		{ID: "fr-FR-DeniseNeural", Label: "Denise (Femme · Cloud Edge)", Gender: "female", Lang: "fr-FR"},
-		{ID: "fr-FR-VivienneMultilingualNeural", Label: "Vivienne (Femme · Cloud Polyglotte)", Gender: "female", Lang: "fr-FR"},
+		{ID: "kokoro_anubis", Label: "Anubis (Kokoro Local · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "kokoro_george", Label: "George (Kokoro Local · Grave FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "kokoro_siwis", Label: "Siwis (Kokoro Local · Féminin FR)", Gender: "female", Lang: "fr-FR"},
+		{ID: "fr-FR-HenriNeural", Label: "Henri (Cloud Edge · Masculin FR)", Gender: "male", Lang: "fr-FR"},
+		{ID: "fr-FR-RemyMultilingualNeural", Label: "Rémy (Cloud Edge · Polyglotte)", Gender: "male", Lang: "fr-FR"},
+		{ID: "fr-CA-AntoineNeural", Label: "Antoine (Cloud Edge · Québec)", Gender: "male", Lang: "fr-CA"},
+		{ID: "fr-CA-JeanNeural", Label: "Jean (Cloud Edge · Québec)", Gender: "male", Lang: "fr-CA"},
+		{ID: "fr-CH-FabriceNeural", Label: "Fabrice (Cloud Edge · Suisse)", Gender: "male", Lang: "fr-CH"},
+		{ID: "fr-FR-DeniseNeural", Label: "Denise (Cloud Edge · Féminin FR)", Gender: "female", Lang: "fr-FR"},
 	}
 }
 
@@ -61,7 +62,7 @@ func isAllowedVoice(id string) string {
 			return v.ID
 		}
 	}
-	return "fr_FR-tom-medium"
+	return "kokoro_anubis"
 }
 
 func generateUUID() string {
@@ -88,40 +89,43 @@ func generateMUID() string {
 }
 
 const ttsWorkerScript = `
-import asyncio, base64, io, json, os, sys, wave
+import asyncio, base64, io, json, os, sys
 import edge_tts
 
-piper_voice = None
-piper_path = os.environ.get("ANUBIS_PIPER_MODEL", os.path.join(".anubis_data", "voices", "fr_FR-tom-medium.onnx"))
-if os.path.exists(piper_path):
-    try:
-        from piper.voice import PiperVoice
-        piper_voice = PiperVoice.load(piper_path)
-        _b = io.BytesIO()
-        with wave.open(_b, "wb") as _wf:
-            piper_voice.synthesize_wav("Bonjour.", _wf)
-    except Exception:
-        piper_voice = None
+kokoro_engine = None
+kokoro_voices = {}
+kokoro_model = os.environ.get("ANUBIS_KOKORO_MODEL", os.path.join(".anubis_data", "voices", "kokoro-v1.0.int8.onnx"))
+kokoro_bin = os.environ.get("ANUBIS_KOKORO_VOICES", os.path.join(".anubis_data", "voices", "voices-v1.0.bin"))
 
-def parse_rate_scale(rate_str):
+if os.path.exists(kokoro_model) and os.path.exists(kokoro_bin):
+    try:
+        import soundfile as sf
+        from kokoro_onnx import Kokoro
+        kokoro_engine = Kokoro(kokoro_model, kokoro_bin)
+        siwis = kokoro_engine.get_voice_style("ff_siwis")
+        onyx = kokoro_engine.get_voice_style("am_onyx")
+        george = kokoro_engine.get_voice_style("bm_george")
+        kokoro_voices["kokoro_anubis"] = 0.65 * onyx + 0.35 * siwis
+        kokoro_voices["kokoro_george"] = 0.70 * george + 0.30 * siwis
+        kokoro_voices["kokoro_siwis"] = siwis
+        # Warm-up ONNX Runtime
+        kokoro_engine.create("Bonjour.", voice=kokoro_voices["kokoro_anubis"], speed=1.0, lang="fr-fr")
+    except Exception:
+        kokoro_engine = None
+
+def parse_kokoro_speed(rate_str):
     try:
         val = int(str(rate_str).replace("%", "").replace("+", "").strip())
-        # rate +20% -> plus rapide -> length_scale plus petit
-        return max(0.55, min(1.6, 1.0 - (val / 100.0) * 0.7))
+        return max(0.65, min(1.55, 1.0 + (val / 100.0)))
     except Exception:
         return 1.0
 
-def synth_piper(text, rate_str):
+def synth_kokoro(text, voice_id, rate_str):
+    import soundfile as sf
+    style = kokoro_voices.get(voice_id, kokoro_voices.get("kokoro_anubis"))
+    samples, sr = kokoro_engine.create(text, voice=style, speed=parse_kokoro_speed(rate_str), lang="fr-fr")
     buf = io.BytesIO()
-    try:
-        from piper.config import SynthesisConfig
-        cfg = SynthesisConfig(length_scale=parse_rate_scale(rate_str))
-        with wave.open(buf, "wb") as wf:
-            piper_voice.synthesize_wav(text, wf, syn_config=cfg)
-    except Exception:
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            piper_voice.synthesize_wav(text, wf)
+    sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
     return buf.getvalue()
 
 async def synth_edge(text, voice, rate, pitch):
@@ -133,7 +137,7 @@ async def synth_edge(text, voice, rate, pitch):
     return b"".join(chunks)
 
 async def main():
-    sys.stdout.write(json.dumps({"ready": True, "piper": piper_voice is not None}) + "\n")
+    sys.stdout.write(json.dumps({"ready": True, "kokoro": kokoro_engine is not None}) + "\n")
     sys.stdout.flush()
     loop = asyncio.get_running_loop()
     while True:
@@ -146,11 +150,11 @@ async def main():
         try:
             req = json.loads(line)
             v = req["voice"]
-            if v == "fr_FR-tom-medium" and piper_voice is not None:
-                wav = await loop.run_in_executor(None, synth_piper, req["text"], req["rate"])
+            if v.startswith("kokoro_") and kokoro_engine is not None:
+                wav = await loop.run_in_executor(None, synth_kokoro, req["text"], v, req["rate"])
                 sys.stdout.write(json.dumps({"data": base64.b64encode(wav).decode("ascii"), "mime": "audio/wav"}) + "\n")
             else:
-                if v == "fr_FR-tom-medium":
+                if v.startswith("kokoro_"):
                     v = "fr-FR-HenriNeural"
                 mp3 = await synth_edge(req["text"], v, req["rate"], req["pitch"])
                 sys.stdout.write(json.dumps({"data": base64.b64encode(mp3).decode("ascii"), "mime": "audio/mpeg"}) + "\n")
@@ -188,9 +192,11 @@ func (w *persistentTTS) ensureStarted(ctx context.Context) error {
 		args = append([]string{"-3"}, args...)
 	}
 	cmd := exec.Command(py, args...)
-	if modelPath := findPiperModelPath(); modelPath != "" {
-		cmd.Env = append(os.Environ(), "ANUBIS_PIPER_MODEL="+modelPath)
+	env := append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
+	if modelPath, voicesPath := findKokoroPaths(); modelPath != "" && voicesPath != "" {
+		env = append(env, "ANUBIS_KOKORO_MODEL="+modelPath, "ANUBIS_KOKORO_VOICES="+voicesPath)
 	}
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -228,7 +234,7 @@ func (w *persistentTTS) ensureStarted(ctx context.Context) error {
 	case <-ctx.Done():
 		_ = cmd.Process.Kill()
 		return ctx.Err()
-	case <-time.After(15 * time.Second):
+	case <-time.After(25 * time.Second):
 		_ = cmd.Process.Kill()
 		return errors.New("timeout init tts worker")
 	}
@@ -293,18 +299,25 @@ func (w *persistentTTS) synth(ctx context.Context, text, voiceID, rate, pitch st
 	}
 }
 
-func findPiperModelPath() string {
-	rel := filepath.Join(".anubis_data", "voices", "fr_FR-tom-medium.onnx")
-	if _, err := os.Stat(rel); err == nil {
-		return rel
-	}
-	if exe, err := os.Executable(); err == nil {
-		cand := filepath.Join(filepath.Dir(exe), rel)
-		if _, err := os.Stat(cand); err == nil {
-			return cand
+func findKokoroPaths() (string, string) {
+	relModel := filepath.Join(".anubis_data", "voices", "kokoro-v1.0.int8.onnx")
+	relVoices := filepath.Join(".anubis_data", "voices", "voices-v1.0.bin")
+	if _, err := os.Stat(relModel); err == nil {
+		if _, err2 := os.Stat(relVoices); err2 == nil {
+			return relModel, relVoices
 		}
 	}
-	return ""
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		m := filepath.Join(dir, relModel)
+		v := filepath.Join(dir, relVoices)
+		if _, err := os.Stat(m); err == nil {
+			if _, err2 := os.Stat(v); err2 == nil {
+				return m, v
+			}
+		}
+	}
+	return "", ""
 }
 
 // Warmup pré-démarre le worker Python TTS en arrière-plan pour supprimer la latence du 1er appel.
@@ -343,7 +356,7 @@ func SynthesizeWithMIME(ctx context.Context, text, voiceID, rate, pitch string) 
 	}
 
 	edgeID := voiceID
-	if edgeID == "fr_FR-tom-medium" {
+	if strings.HasPrefix(edgeID, "kokoro_") {
 		edgeID = "fr-FR-HenriNeural"
 	}
 	if mp3, err := synthesizeViaEdgeTTSCLI(ctx, text, edgeID, rate, pitch); err == nil && len(mp3) > 0 {
