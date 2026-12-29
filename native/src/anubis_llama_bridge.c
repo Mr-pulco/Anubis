@@ -197,6 +197,9 @@ typedef struct {
     llama_token eos_token;
     llama_pos n_past;
     uint32_t prng;
+    llama_token recent_gen[128];
+    int recent_gen_len;
+    int recent_gen_pos;
     llama_model_tensor_buft_override cmoe_overrides[3];
     llama_batch spec_batch;
     int spec_batch_ready;
@@ -494,6 +497,8 @@ int anubis_llama_kv_clear(void) {
     }
     g_llama.n_past = 0;
     g_llama.has_mtp_draft = 0;
+    g_llama.recent_gen_len = 0;
+    g_llama.recent_gen_pos = 0;
     return ANUBIS_OK;
 }
 
@@ -505,6 +510,8 @@ int anubis_llama_prefill(const int32_t* tokens, uint32_t count) {
     }
     g_llama.n_past += (llama_pos)count;
     g_llama.has_mtp_draft = 0;
+    g_llama.recent_gen_len = 0;
+    g_llama.recent_gen_pos = 0;
     return ANUBIS_OK;
 }
 
@@ -517,7 +524,21 @@ static uint32_t llama_rand(uint32_t* s) {
     return x;
 }
 
-static int32_t sample_logits_fast(const float* logits, int32_t n, float temperature) {
+static void record_recent_token(llama_token tok) {
+    g_llama.recent_gen[g_llama.recent_gen_pos] = tok;
+    g_llama.recent_gen_pos = (g_llama.recent_gen_pos + 1) % 128;
+    if (g_llama.recent_gen_len < 128) g_llama.recent_gen_len++;
+}
+
+static int32_t sample_logits_fast(float* logits, int32_t n, float temperature) {
+    /* Presence penalty (0.5) sur les 128 derniers tokens générés (anti-répétition Qwen4) */
+    for (int r = 0; r < g_llama.recent_gen_len; ++r) {
+        llama_token rt = g_llama.recent_gen[r];
+        if (rt >= 0 && rt < n) {
+            logits[rt] -= 0.5f;
+        }
+    }
+
     if (temperature <= 0.05f) {
         int32_t best = 0;
         float best_val = logits[0];
@@ -650,6 +671,11 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
             local_in[1] = g_llama.mtp_draft_tok;
             local_cnt = 2;
             g_llama.has_mtp_draft = 0;
+            /* Combine MTP (pos 1) + ngram-mod (pos 2) si disponible pour vérifier 3 tokens en 1 passe */
+            if (count > 2 && input_tokens[1] == local_in[1]) {
+                local_in[2] = input_tokens[2];
+                local_cnt = 3;
+            }
         } else if (count > 1) {
             local_cnt = count > 3 ? 3 : count;
             for (uint32_t i = 1; i < local_cnt; ++i) {
@@ -662,6 +688,7 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         int rc = anubis_llama_decode_step(local_in[0], temperature, &out_tokens[0]);
         *out_accepted = (rc == ANUBIS_OK) ? 1 : 0;
         if (rc == ANUBIS_OK && !anubis_llama_is_eos(out_tokens[0])) {
+            record_recent_token(out_tokens[0]);
             run_mtp_draft(out_tokens[0], 0, g_llama.n_past);
         }
         return rc;
@@ -687,6 +714,7 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         if (!logits) break;
         int32_t tok = sample_logits_fast(logits, g_llama.n_vocab, temperature);
         out_tokens[accepted++] = tok;
+        record_recent_token(tok);
         if (anubis_llama_is_eos(tok)) {
             break;
         }

@@ -15,6 +15,7 @@ type TokenChunk struct {
 	Tokens     []int32 `json:"tokens"`
 	Flags      uint32  `json:"flags"`
 	BM25Score  float32 `json:"bm25_score"`
+	Role       string  `json:"role,omitempty"`
 	RawText    string  `json:"raw_text,omitempty"`
 	Partition  string  `json:"partition,omitempty"`
 	CreatedAt  int64   `json:"created_at"`

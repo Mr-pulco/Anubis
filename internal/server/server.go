@@ -174,10 +174,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			// La Balance a filtré/réinjecté des blocs : reconstruit le ChatML depuis les chunks retenus
 			compMsgs := make([]balance.Message, 0, len(comp.Chunks))
 			for _, ch := range comp.Chunks {
-				role := "user"
-				if ch.Flags&engine.ChunkFlagPinnedSystem != 0 {
-					role = "system"
-				} else if ch.Flags&engine.ChunkFlagReinjected != 0 {
+				role := ch.Role
+				if role == "" {
+					role = "user"
+				}
+				if ch.Flags&engine.ChunkFlagPinnedSystem != 0 || ch.Flags&engine.ChunkFlagReinjected != 0 {
 					role = "system"
 				}
 				compMsgs = append(compMsgs, balance.Message{Role: role, Content: ch.RawText})
