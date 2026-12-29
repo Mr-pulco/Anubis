@@ -120,10 +120,28 @@ def parse_kokoro_speed(rate_str):
     except Exception:
         return 1.0
 
-def synth_kokoro(text, voice_id, rate_str):
+def parse_kokoro_pitch_factor(pitch_str):
+    try:
+        hz = int(str(pitch_str).replace("Hz", "").replace("hz", "").replace("+", "").strip())
+        # -30Hz..+30Hz -> environ -3.5..+3.5 demi-tons
+        semi = max(-4.5, min(4.5, hz / 8.0))
+        return 2.0 ** (semi / 12.0)
+    except Exception:
+        return 1.0
+
+def synth_kokoro(text, voice_id, rate_str, pitch_str):
+    import numpy as np
     import soundfile as sf
     style = kokoro_voices.get(voice_id, kokoro_voices.get("kokoro_anubis"))
-    samples, sr = kokoro_engine.create(text, voice=style, speed=parse_kokoro_speed(rate_str), lang="fr-fr")
+    base_speed = parse_kokoro_speed(rate_str)
+    pf = parse_kokoro_pitch_factor(pitch_str)
+    gen_speed = max(0.55, min(1.85, base_speed / pf))
+    samples, sr = kokoro_engine.create(text, voice=style, speed=gen_speed, lang="fr-fr")
+    if abs(pf - 1.0) > 0.01 and len(samples) > 16:
+        new_len = max(16, int(round(len(samples) / pf)))
+        x_old = np.linspace(0.0, 1.0, len(samples), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, new_len, endpoint=False)
+        samples = np.interp(x_new, x_old, samples).astype(np.float32)
     buf = io.BytesIO()
     sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
     return buf.getvalue()
@@ -151,7 +169,7 @@ async def main():
             req = json.loads(line)
             v = req["voice"]
             if v.startswith("kokoro_") and kokoro_engine is not None:
-                wav = await loop.run_in_executor(None, synth_kokoro, req["text"], v, req["rate"])
+                wav = await loop.run_in_executor(None, synth_kokoro, req["text"], v, req["rate"], req["pitch"])
                 sys.stdout.write(json.dumps({"data": base64.b64encode(wav).decode("ascii"), "mime": "audio/wav"}) + "\n")
             else:
                 if v.startswith("kokoro_"):
