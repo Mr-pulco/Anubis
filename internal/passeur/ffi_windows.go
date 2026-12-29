@@ -76,6 +76,7 @@ type NativeBridge struct {
 	procKVTruncate   *syscall.LazyProc
 	procSetThreads   *syscall.LazyProc
 	procSetLoRA      *syscall.LazyProc
+	procSetSteering  *syscall.LazyProc
 	procSetGrammar   *syscall.LazyProc
 	procStateSave    *syscall.LazyProc
 	procStateLoad    *syscall.LazyProc
@@ -135,6 +136,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procKVTruncate:   dll.NewProc("anubis_kv_truncate"),
 		procSetThreads:   dll.NewProc("anubis_set_threads"),
 		procSetLoRA:      dll.NewProc("anubis_set_lora"),
+		procSetSteering:  dll.NewProc("anubis_set_steering"),
 		procSetGrammar:   dll.NewProc("anubis_set_grammar"),
 		procStateSave:    dll.NewProc("anubis_state_save"),
 		procStateLoad:    dll.NewProc("anubis_state_load"),
@@ -273,6 +275,22 @@ func (b *NativeBridge) SetLoRA(loraPath string, scale float32) error {
 	r, _, _ := b.procSetLoRA.Call(uintptr(unsafe.Pointer(&pb[0])), uintptr(scaleMilli))
 	if int32(r) != 0 {
 		return fmt.Errorf("anubis_set_lora erreur ABI %d", int32(r))
+	}
+	return nil
+}
+
+func (b *NativeBridge) SetSteering(vecPath string, alpha float32) error {
+	if b == nil || !b.loaded || b.procSetSteering == nil {
+		return nil
+	}
+	vb := cStringBytes(vecPath)
+	var pinner runtime.Pinner
+	pinner.Pin(&vb[0])
+	defer pinner.Unpin()
+	alphaMilli := int32(alpha * 1000.0)
+	r, _, _ := b.procSetSteering.Call(uintptr(unsafe.Pointer(&vb[0])), uintptr(uint32(alphaMilli)))
+	if int32(r) != 0 {
+		return fmt.Errorf("anubis_set_steering erreur ABI %d", int32(r))
 	}
 	return nil
 }

@@ -38,6 +38,7 @@ extern int  anubis_llama_kv_clear(void);
 extern int  anubis_llama_kv_truncate(int32_t pos);
 extern int  anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch);
 extern int  anubis_llama_set_lora(const char* lora_path, uint32_t scale_milli);
+extern int  anubis_llama_set_steering(const char* vec_path, int32_t alpha_milli);
 extern int  anubis_llama_set_grammar(const char* grammar_str);
 extern int  anubis_llama_prefill(const int32_t* tokens, uint32_t count);
 extern int  anubis_llama_decode_step(int32_t input_token, float temperature, int32_t* out_token);
@@ -299,6 +300,10 @@ ANUBIS_API int32_t anubis_set_threads(uint32_t n_threads, uint32_t n_threads_bat
 
 ANUBIS_API int32_t anubis_set_lora(const char* lora_path, uint32_t scale_milli) {
     return anubis_llama_set_lora(lora_path, scale_milli);
+}
+
+ANUBIS_API int32_t anubis_set_steering(const char* vec_path, int32_t alpha_milli) {
+    return anubis_llama_set_steering(vec_path, alpha_milli);
 }
 
 ANUBIS_API int32_t anubis_set_grammar(const char* grammar_str) {

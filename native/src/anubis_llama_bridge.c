@@ -163,6 +163,8 @@ typedef const llama_vocab*   (*pfn_llama_model_get_vocab)(const llama_model* mod
 typedef int32_t              (*pfn_llama_vocab_n_tokens)(const llama_vocab* vocab);
 typedef llama_token          (*pfn_llama_vocab_eos)(const llama_vocab* vocab);
 typedef bool                 (*pfn_llama_vocab_is_eog)(const llama_vocab* vocab, llama_token token);
+typedef int32_t              (*pfn_llama_model_n_embd)(const llama_model* model);
+typedef int32_t              (*pfn_llama_model_n_layer)(const llama_model* model);
 typedef int32_t              (*pfn_llama_model_n_embd_nextn)(const llama_model* model);
 typedef int32_t              (*pfn_llama_tokenize)(const llama_vocab* vocab, const char* text, int32_t text_len,
                                                    llama_token* tokens, int32_t n_tokens_max, bool add_special, bool parse_special);
@@ -201,6 +203,7 @@ typedef llama_sampler*       (*pfn_llama_sampler_init_grammar)(const llama_vocab
 typedef void                 (*pfn_llama_sampler_apply)(llama_sampler* smpl, llama_token_data_array* cur_p);
 typedef void                 (*pfn_llama_sampler_accept)(llama_sampler* smpl, llama_token token);
 typedef void                 (*pfn_llama_sampler_free)(llama_sampler* smpl);
+typedef int32_t              (*pfn_llama_set_adapter_cvec)(llama_context* ctx, const float* data, size_t len, int32_t n_embd, int32_t il_start, int32_t il_end);
 
 typedef struct {
 #ifdef _WIN32
@@ -246,6 +249,8 @@ typedef struct {
     pfn_llama_vocab_n_tokens vocab_n_tokens;
     pfn_llama_vocab_eos vocab_eos;
     pfn_llama_vocab_is_eog vocab_is_eog;
+    pfn_llama_model_n_embd model_n_embd;
+    pfn_llama_model_n_layer model_n_layer;
     pfn_llama_model_n_embd_nextn model_n_embd_nextn;
     pfn_llama_tokenize tokenize;
     pfn_llama_token_to_piece token_to_piece;
@@ -280,6 +285,7 @@ typedef struct {
     pfn_llama_sampler_apply sampler_apply;
     pfn_llama_sampler_accept sampler_accept;
     pfn_llama_sampler_free sampler_free;
+    pfn_llama_set_adapter_cvec set_adapter_cvec;
 } LlamaBridge;
 
 static LlamaBridge g_llama = {0};
@@ -372,6 +378,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.vocab_n_tokens       = (pfn_llama_vocab_n_tokens)GetProcAddress(h, "llama_vocab_n_tokens");
     g_llama.vocab_eos            = (pfn_llama_vocab_eos)GetProcAddress(h, "llama_vocab_eos");
     g_llama.vocab_is_eog         = (pfn_llama_vocab_is_eog)GetProcAddress(h, "llama_vocab_is_eog");
+    g_llama.model_n_embd         = (pfn_llama_model_n_embd)GetProcAddress(h, "llama_model_n_embd");
+    g_llama.model_n_layer        = (pfn_llama_model_n_layer)GetProcAddress(h, "llama_model_n_layer");
     g_llama.model_n_embd_nextn   = (pfn_llama_model_n_embd_nextn)GetProcAddress(h, "llama_model_n_embd_nextn");
     g_llama.tokenize             = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
     g_llama.token_to_piece       = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
@@ -406,6 +414,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.sampler_apply               = (pfn_llama_sampler_apply)GetProcAddress(h, "llama_sampler_apply");
     g_llama.sampler_accept              = (pfn_llama_sampler_accept)GetProcAddress(h, "llama_sampler_accept");
     g_llama.sampler_free                = (pfn_llama_sampler_free)GetProcAddress(h, "llama_sampler_free");
+    g_llama.set_adapter_cvec            = (pfn_llama_set_adapter_cvec)GetProcAddress(h, "llama_set_adapter_cvec");
 
     if (!g_llama.backend_init || !g_llama.model_default_params || !g_llama.ctx_default_params ||
         !g_llama.model_load || !g_llama.init_from_model || !g_llama.get_vocab ||
@@ -608,6 +617,55 @@ int anubis_llama_set_lora(const char* lora_path, uint32_t scale_milli) {
         return ANUBIS_ERR_IO;
     }
     return ANUBIS_OK;
+}
+
+int anubis_llama_set_steering(const char* vec_path, int32_t alpha_milli) {
+    if (!g_llama.active || !g_llama.set_adapter_cvec) return ANUBIS_ERR_NO_BACKEND;
+    if (!vec_path || vec_path[0] == '\0') {
+        g_llama.set_adapter_cvec(g_llama.ctx, NULL, 0, 0, 0, 0);
+        return ANUBIS_OK;
+    }
+    if (!g_llama.model_n_embd || !g_llama.model_n_layer) return ANUBIS_ERR_NO_BACKEND;
+    int32_t n_embd = g_llama.model_n_embd(g_llama.model);
+    int32_t n_layer = g_llama.model_n_layer(g_llama.model);
+    if (n_embd <= 0 || n_layer <= 0) return ANUBIS_ERR_INVALID_ARG;
+
+    FILE* f = fopen(vec_path, "rb");
+    if (!f) return ANUBIS_ERR_IO;
+    fseek(f, 0, SEEK_END);
+    long fsz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (fsz <= 0 || (fsz % (long)sizeof(float)) != 0) {
+        fclose(f);
+        return ANUBIS_ERR_IO;
+    }
+    size_t n_floats = (size_t)fsz / sizeof(float);
+    float* data = (float*)malloc((size_t)fsz);
+    if (!data) {
+        fclose(f);
+        return ANUBIS_ERR_OOM_RAM;
+    }
+    size_t rd = fread(data, sizeof(float), n_floats, f);
+    fclose(f);
+    if (rd != n_floats) {
+        free(data);
+        return ANUBIS_ERR_IO;
+    }
+
+    float alpha = (alpha_milli != 0) ? ((float)alpha_milli / 1000.0f) : 1.0f;
+    if (alpha != 1.0f) {
+        for (size_t i = 0; i < n_floats; ++i) {
+            data[i] *= alpha;
+        }
+    }
+
+    int32_t n_rows = (int32_t)(n_floats / (size_t)n_embd);
+    int32_t il_start = 1;
+    int32_t il_end = il_start + n_rows - 1;
+    if (il_end >= n_layer) il_end = n_layer - 1;
+    int rc = g_llama.set_adapter_cvec(g_llama.ctx, data, n_floats, n_embd, il_start, il_end);
+    free(data);
+    return rc == 0 ? ANUBIS_OK : ANUBIS_ERR_INVALID_ARG;
 }
 
 int anubis_llama_set_grammar(const char* grammar_str) {

@@ -502,6 +502,7 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 	}
 	s.passeur.SetThreads(threads, 8)
 	_ = s.passeur.SetLoRA(p.Adapters.LoRAPath, p.Adapters.LoRAScale)
+	_ = s.passeur.SetSteering(p.Adapters.SteeringVector, p.Adapters.SteeringAlpha)
 	gbnfStr, _ := presets.LoadGrammar(p.ToolsAndGrammar)
 	_ = s.passeur.SetGrammar(gbnfStr)
 	promoted, preheatDur, _ := s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)

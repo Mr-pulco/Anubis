@@ -372,6 +372,18 @@ func (p *Passeur) SetLoRA(loraPath string, scale float32) error {
 	return err
 }
 
+// SetSteering injecte ou retire un vecteur de steering (cvec) sur le contexte actif.
+func (p *Passeur) SetSteering(vecPath string, alpha float32) error {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return nil
+	}
+	var err error
+	p.onCUDAThread(func() {
+		err = p.bridge.SetSteering(vecPath, alpha)
+	})
+	return err
+}
+
 // SetGrammar applique ou retire une contrainte de grammaire GBNF sur le sampler.
 func (p *Passeur) SetGrammar(grammarStr string) error {
 	if p.bridge == nil || !p.UsingLlamaBackend() {

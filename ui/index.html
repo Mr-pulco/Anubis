@@ -628,14 +628,16 @@
           continue;
         }
 
-        // Liste ordonnée (1. )
-        if (/^\d+\.\s+/.test(trimmed)) {
+        // Liste ordonnée (1. / 2. / 3. même espacées)
+        const olMatch = trimmed.match(/^(\d+)\.\s+/);
+        if (olMatch) {
+          const startNum = Number(olMatch[1]);
           let items = [];
           while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
             items.push(`<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
             i++;
           }
-          html += `<ol>${items.join("")}</ol>`;
+          html += `<ol start="${startNum}">${items.join("")}</ol>`;
           continue;
         }
 
@@ -896,6 +898,7 @@
     }
 
     async function activatePreset(id) {
+      const changed = activePreset && id !== activePreset;
       const res = await fetch("/v1/presets/activate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -903,6 +906,9 @@
       });
       const out = await res.json();
       document.getElementById("presetSwitchMs").textContent = `${out.switch_ms?.toFixed(1)} ms`;
+      if (changed) {
+        clearChat();
+      }
       await loadPresets();
       refreshLogs();
     }
