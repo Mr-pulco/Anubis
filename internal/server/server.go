@@ -217,13 +217,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		for _, m := range msgs {
 			promptTokens = append(promptTokens, s.tokenizer.Encode(m.Content)...)
 		}
-		formattedPrompt = formatChatML(msgs, req.EnableThinking)
+		formattedPrompt = s.formatPrompt(msgs, req.EnableThinking)
 	} else {
 		comp := s.compactor.Compact(msgs, preset.Compactor)
 		promptTokens = comp.FlatTokens
 		compactMs = comp.DurationMs
 		if comp.ArchivedCount > 0 || comp.ReinjectedCount > 0 {
-			// La Balance a filtré/réinjecté des blocs : reconstruit le ChatML depuis les chunks retenus
+			// La Balance a filtré/réinjecté des blocs : reconstruit le prompt depuis les chunks retenus
 			compMsgs := make([]balance.Message, 0, len(comp.Chunks))
 			for _, ch := range comp.Chunks {
 				role := ch.Role
@@ -235,9 +235,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				}
 				compMsgs = append(compMsgs, balance.Message{Role: role, Content: ch.RawText})
 			}
-			formattedPrompt = formatChatML(compMsgs, req.EnableThinking)
+			formattedPrompt = s.formatPrompt(compMsgs, req.EnableThinking)
 		} else {
-			formattedPrompt = formatChatML(msgs, req.EnableThinking)
+			formattedPrompt = s.formatPrompt(msgs, req.EnableThinking)
 		}
 	}
 
@@ -367,7 +367,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				balance.Message{Role: "assistant", Content: res.Text},
 				balance.Message{Role: "user", Content: toolRespBuf.String()},
 			)
-			curPrompt = formatChatML(curMsgs, req.EnableThinking)
+			curPrompt = s.formatPrompt(curMsgs, req.EnableThinking)
 		}
 
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
@@ -432,7 +432,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			balance.Message{Role: "assistant", Content: res.Text},
 			balance.Message{Role: "user", Content: toolRespBuf.String()},
 		)
-		curPrompt = formatChatML(curMsgs, req.EnableThinking)
+		curPrompt = s.formatPrompt(curMsgs, req.EnableThinking)
 	}
 	s.recordMetricsAfterGen(res, compactMs, preset)
 	log.Printf("[Chat][JSON] preset=%s llama=%v prompt_toks=%d out_toks=%d ttft=%.1fms speed=%.1ftok/s compact=%.2fms",
@@ -465,6 +465,81 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			"compact_ms":       compactMs,
 		},
 	})
+}
+
+func (s *Server) formatPrompt(msgs []balance.Message, enableThinking bool) string {
+	low := strings.ToLower(s.modelName)
+	if strings.Contains(low, "mistral") || strings.Contains(low, "nemo") || strings.Contains(low, "ministral") {
+		return formatMistral(msgs)
+	}
+	if strings.Contains(low, "gemma") {
+		return formatGemma(msgs)
+	}
+	return formatChatML(msgs, enableThinking)
+}
+
+func formatMistral(msgs []balance.Message) string {
+	var b strings.Builder
+	var sysPrompt string
+	idx := 0
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		sysPrompt = strings.TrimSpace(msgs[0].Content)
+		idx = 1
+	}
+	firstUser := true
+	for i := idx; i < len(msgs); i++ {
+		m := msgs[i]
+		role := m.Role
+		if role == "" {
+			role = "user"
+		}
+		if role == "user" || role == "system" {
+			b.WriteString("[INST] ")
+			if firstUser && sysPrompt != "" {
+				b.WriteString(sysPrompt)
+				b.WriteString("\n\n")
+				firstUser = false
+			}
+			b.WriteString(m.Content)
+			b.WriteString(" [/INST]")
+		} else if role == "assistant" {
+			b.WriteString(m.Content)
+			b.WriteString("</s>")
+		}
+	}
+	return b.String()
+}
+
+func formatGemma(msgs []balance.Message) string {
+	var b strings.Builder
+	var sysPrompt string
+	idx := 0
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		sysPrompt = strings.TrimSpace(msgs[0].Content)
+		idx = 1
+	}
+	firstUser := true
+	for i := idx; i < len(msgs); i++ {
+		m := msgs[i]
+		role := m.Role
+		if role == "assistant" {
+			role = "model"
+		} else if role == "" || role == "system" {
+			role = "user"
+		}
+		b.WriteString("<start_of_turn>")
+		b.WriteString(role)
+		b.WriteByte('\n')
+		if role == "user" && firstUser && sysPrompt != "" {
+			b.WriteString(sysPrompt)
+			b.WriteString("\n\n")
+			firstUser = false
+		}
+		b.WriteString(m.Content)
+		b.WriteString("<end_of_turn>\n")
+	}
+	b.WriteString("<start_of_turn>model\n")
+	return b.String()
 }
 
 func formatChatML(msgs []balance.Message, enableThinking bool) string {
@@ -872,7 +947,7 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		{Role: "system", Content: voicePreset.SystemPrompt},
 		{Role: "user", Content: userObs},
 	}
-	formatted := formatChatML(msgs, false)
+	formatted := s.formatPrompt(msgs, false)
 	toks := s.tokenizer.Encode(formatted)
 
 	s.telemetry.SetActive(true)

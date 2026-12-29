@@ -241,11 +241,17 @@ func (b *NativeBridge) TokenToPiece(token int32) (string, error) {
 }
 
 func (b *NativeBridge) IsEOS(token int32) bool {
+	if b == nil || !b.loaded || b.procIsEOS == nil {
+		return true
+	}
 	r, _, _ := b.procIsEOS.Call(uintptr(uint32(token)))
 	return int32(r) != 0
 }
 
 func (b *NativeBridge) KVClear() {
+	if b == nil || !b.loaded || b.procKVClear == nil {
+		return
+	}
 	b.procKVClear.Call()
 }
 
