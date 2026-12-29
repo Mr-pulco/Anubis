@@ -184,7 +184,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			},
 			Thinking: engine.ThinkingPolicy{
 				ThinkingBudgetTokens: 512,
-				MaxOutputTokens:      2048,
+				MaxOutputTokens:      6144,
 			},
 			Compactor: engine.CompactorPolicy{
 				MaxContextTokens: 20480,

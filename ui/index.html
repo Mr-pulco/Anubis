@@ -184,22 +184,17 @@
     .icon-btn.active { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
     .icon-btn.icon-only { padding: 5px 7px; }
 
-    /* === MASCOTTE ANUBIS FLOTTANTE (PERSONNAGE HAUTE RÉSOLUTION INTERACTIF) === */
+    /* === MASCOTTE ANUBIS FLOTTANTE (PERSONNAGE LIBRE SANS CADRE) === */
     .mascot-buddy {
       position: fixed; right: 356px; bottom: 88px; z-index: 60;
-      display: flex; flex-direction: column; align-items: center; gap: 5px;
-      padding: 8px 10px; border-radius: 14px;
-      background: rgba(24, 28, 36, 0.84); backdrop-filter: blur(8px);
-      border: 1px solid var(--border-strong); box-shadow: var(--shadow);
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 0; background: transparent; border: none; box-shadow: none;
       cursor: grab; user-select: none; touch-action: none;
-      transition: border-color .2s ease, box-shadow .2s ease;
     }
-    [data-theme="mist-light"] .mascot-buddy { background: rgba(242, 244, 247, 0.92); }
-    .mascot-buddy:hover { border-color: var(--accent); }
-    .mascot-buddy.dragging { cursor: grabbing; border-color: var(--accent); }
-    .mascot-buddy.minimized .mascot { width: 52px; height: 65px; }
+    .mascot-buddy.dragging { cursor: grabbing; }
+    .mascot-buddy.minimized .mascot { width: 56px; height: 70px; }
     .mascot-bubble {
-      display: none; position: absolute; bottom: calc(100% + 10px); right: 0;
+      display: none; position: absolute; bottom: calc(100% + 6px); right: 0;
       min-width: 170px; max-width: 260px; padding: 8px 10px; border-radius: 10px;
       background: var(--bg-card); border: 1px solid var(--accent); color: var(--text);
       font-family: var(--sans); font-size: 11.5px; line-height: 1.4;
@@ -207,8 +202,20 @@
     }
     .mascot-bubble.visible { display: block; animation: anubis-pop .16s ease-out; }
     @keyframes anubis-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-    .mascot { width: 112px; height: 140px; display: block; image-rendering: pixelated; transition: transform .2s ease, width .15s ease, height .15s ease; }
-    .mascot-bar { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: space-between; }
+    .mascot {
+      width: 116px; height: 145px; display: block; image-rendering: pixelated;
+      filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.55));
+      transition: transform .2s ease, width .15s ease, height .15s ease, filter .2s ease;
+    }
+    .mascot-buddy:hover .mascot { filter: drop-shadow(0 10px 18px rgba(212, 168, 67, 0.28)); }
+    .mascot-bar {
+      display: flex; align-items: center; gap: 6px; justify-content: center;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(18, 20, 24, 0.72); border: 1px solid var(--border);
+      opacity: .72; transition: opacity .15s ease;
+    }
+    [data-theme="mist-light"] .mascot-bar { background: rgba(242, 244, 247, 0.85); }
+    .mascot-buddy:hover .mascot-bar { opacity: 1; }
     .mascot-state {
       font-family: var(--mono); font-size: 9.5px; letter-spacing: .8px;
       text-transform: uppercase; color: var(--text-soft);
@@ -613,6 +620,7 @@
               </div>
               <div class="composer-right">
                 <button class="btn btn-subtle" onclick="clearChat()">Effacer</button>
+                <button id="continueBtn" class="btn btn-subtle" style="display:none;" onclick="continueChat()" title="Continuer la réponse là où elle s'est arrêtée">Continuer</button>
                 <button id="stopBtn" class="btn btn-stop" onclick="stopChat()">■ Stop</button>
                 <button id="sendBtn" class="btn btn-primary" onclick="sendChat()">Envoyer</button>
               </div>
@@ -1117,7 +1125,16 @@
     function setGenerating(active) {
       document.getElementById("sendBtn").disabled = active;
       document.getElementById("stopBtn").classList.toggle("visible", active);
+      const cont = document.getElementById("continueBtn");
+      if (cont) cont.style.display = !active && messages.some(m => m.role === "assistant") ? "inline-flex" : "none";
       document.getElementById("sseDot").className = "brand-dot " + (active ? "busy" : "ok");
+    }
+
+    function continueChat() {
+      if (abortCtrl) return;
+      const input = document.getElementById("promptInput");
+      input.value = "Continue exactement là où tu t'es arrêté, sans répéter le début.";
+      sendChat();
     }
 
     function stopChat() {
@@ -1130,6 +1147,8 @@
       messages = [];
       document.getElementById("chatFeed").innerHTML = `<div id="welcome" class="welcome"><h2>Anubis</h2><p>Nouvelle conversation prête.</p></div>`;
       document.getElementById("liveNote").textContent = "Prêt";
+      const cont = document.getElementById("continueBtn");
+      if (cont) cont.style.display = "none";
       renderAgentTrace();
     }
 
@@ -1348,7 +1367,12 @@
           <div class="hw-row"><span class="hw-k">Température</span><span class="hw-v">${p.sampling.temperature}</span></div>
           <div class="hw-row"><span class="hw-k">Top-P</span><span class="hw-v">${p.sampling.top_p}</span></div>
           <div class="hw-row"><span class="hw-k">Repeat Penalty</span><span class="hw-v">${p.sampling.repeat_penalty}</span></div>
+        </div>
+        <div class="hw-card">
+          <div class="hw-row"><span class="hw-k">Voix TTS (Anubis)</span><span class="hw-v" id="voiceActiveName">—</span></div>
+          <select id="voiceSelect" onchange="onVoiceSelectChange()" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-family:var(--mono); font-size:10.5px;"></select>
         </div>`;
+      populateVoiceSelect();
     }
 
     function renderAgentTrace() {
@@ -1563,16 +1587,63 @@
         .trim();
     }
 
+    function pickBestFrenchMaleVoice() {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = window.speechSynthesis.getVoices();
+      const savedName = localStorage.getItem("anubis_voice_name");
+      if (savedName) {
+        const match = voices.find(v => v.name === savedName);
+        if (match) return match;
+      }
+      const fr = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
+      if (fr.length === 0) return null;
+      const maleRe = /\b(henri|remy|rémy|paul|thomas|claude|antoine|guillaume|sebastien|sébastien|alain|daniel|male|homme)\b/i;
+      const naturalRe = /(natural|neural|online|google)/i;
+      const scored = fr.map(v => {
+        let score = 0;
+        if (naturalRe.test(v.name)) score += 100;
+        if (maleRe.test(v.name)) score += 50;
+        if (/hortense|julie|denise|eloise|brigitte|celeste|coralie|female|femme/i.test(v.name)) score -= 40;
+        return { v, score };
+      }).sort((a, b) => b.score - a.score);
+      return scored[0].v;
+    }
+
+    function populateVoiceSelect() {
+      const sel = document.getElementById("voiceSelect");
+      const nameEl = document.getElementById("voiceActiveName");
+      if (!sel || !("speechSynthesis" in window)) return;
+      const voices = window.speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
+      const best = pickBestFrenchMaleVoice();
+      sel.innerHTML = voices.length
+        ? voices.map(v => `<option value="${escapeHtml(v.name)}" ${best && v.name === best.name ? "selected" : ""}>${escapeHtml(v.name)}</option>`).join("")
+        : `<option value="">Aucune voix FR détectée</option>`;
+      if (nameEl) nameEl.textContent = best ? best.name.replace(/Microsoft\s*/i, "").slice(0, 24) : "Défaut";
+    }
+
+    function onVoiceSelectChange() {
+      const sel = document.getElementById("voiceSelect");
+      if (!sel || !sel.value) return;
+      localStorage.setItem("anubis_voice_name", sel.value);
+      populateVoiceSelect();
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+    }
+
     function speakText(raw, force = false) {
       if ((!voiceEnabled && !force) || !("speechSynthesis" in window)) return;
       const txt = cleanSpeechText(raw);
       if (!txt || txt.length < 2) return;
       const u = new SpeechSynthesisUtterance(txt);
-      const voices = window.speechSynthesis.getVoices();
-      const fr = voices.find(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
-      if (fr) u.voice = fr;
+      const voice = pickBestFrenchMaleVoice();
+      if (voice) u.voice = voice;
       u.lang = "fr-FR";
-      u.rate = 1.05;
+      const isNatural = voice && /(natural|neural|online|google)/i.test(voice.name);
+      const isKnownMale = voice && /\b(henri|remy|rémy|paul|thomas|claude|antoine|guillaume|sebastien|sébastien|alain|daniel|male|homme)\b/i.test(voice.name);
+      u.pitch = isKnownMale ? 0.92 : 0.78;
+      u.rate = isNatural ? 1.0 : 0.96;
       u.onstart = () => {
         if (!abortCtrl) setMascotState("speaking", "PARLE");
       };
