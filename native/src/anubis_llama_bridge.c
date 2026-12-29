@@ -268,6 +268,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 8;
     cparams.n_threads_batch = cparams.n_threads;
     cparams.flash_attn_type = 1; /* LLAMA_FLASH_ATTN_TYPE_ENABLED */
+    cparams.type_k = 8;          /* GGML_TYPE_Q8_0 : divise par 2 la VRAM du KV cache */
+    cparams.type_v = 8;          /* GGML_TYPE_Q8_0 */
     cparams.offload_kqv = true;
     cparams.op_offload = true;
 

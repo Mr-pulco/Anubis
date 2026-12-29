@@ -141,6 +141,7 @@ type TelemetrySnapshot struct {
 	HotExpertsCount        uint32    `json:"hot_experts_count"`
 	PinnedExpertsCount     uint32    `json:"pinned_experts_count"`
 	VRAMUsedMB             float64   `json:"vram_used_mb"`
+	VRAMTotalMB            float64   `json:"vram_total_mb"`
 	VRAMBudgetMB           uint32    `json:"vram_budget_mb"`
 	PinnedRAMMB            float64   `json:"pinned_ram_mb"`
 	RAMReclaimedMB         float64   `json:"ram_reclaimed_mb"`

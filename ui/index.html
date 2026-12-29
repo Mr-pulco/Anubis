@@ -509,7 +509,8 @@
           updateSpark(s.decode_tok_per_s);
         }
         if (s.ttft_ms > 0) document.getElementById("m_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
-        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)}/${s.vram_budget_mb || 0}M`;
+        const vramTot = s.vram_total_mb > 0 ? s.vram_total_mb : (s.vram_budget_mb || 0);
+        document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)}/${vramTot.toFixed(0)}M`;
         document.getElementById("m_temp").textContent = `${(s.gpu_temp_c || 0).toFixed(0)}°C` + (s.thermal_throttled ? "!" : "");
         document.getElementById("m_preset").textContent = s.active_preset || "—";
       };

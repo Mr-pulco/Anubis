@@ -338,7 +338,9 @@ func (s *Server) recordMetricsAfterGen(res passeur.GenerateResult, compactMs flo
 		ts.HotExpertHitRatio = hitRatio
 		ts.HotExpertsCount = st.HotExpertsCount
 		ts.PinnedExpertsCount = st.PinnedExpertsCount
-		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		if ts.VRAMTotalMB == 0 {
+			ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		}
 		ts.VRAMBudgetMB = preset.ExpertVRAMBudgetMB
 		ts.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
 		ts.SpeculativeAcceptRate = s.passeur.SpeculativeAcceptRate()
@@ -392,7 +394,9 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 		ts.PreheatCycleMs = float64(preheatDur.Microseconds()) / 1000.0
 		ts.HotExpertsCount = st.HotExpertsCount
 		ts.PinnedExpertsCount = st.PinnedExpertsCount
-		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		if ts.VRAMTotalMB == 0 {
+			ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		}
 		ts.VRAMBudgetMB = p.ExpertVRAMBudgetMB
 	})
 
@@ -444,7 +448,9 @@ func (s *Server) handlePreheat(w http.ResponseWriter, r *http.Request) {
 		ts.PreheatCycleMs = durMs
 		ts.HotExpertsCount = st.HotExpertsCount
 		ts.PinnedExpertsCount = st.PinnedExpertsCount
-		ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		if ts.VRAMTotalMB == 0 {
+			ts.VRAMUsedMB = float64(st.VRAMUsedBytes) / (1024 * 1024)
+		}
 		ts.VRAMBudgetMB = payload.VRAMBudgetMB
 	})
 

@@ -73,9 +73,22 @@ func (c *Collector) Snapshot() engine.TelemetrySnapshot {
 	return c.snapshot
 }
 
-// StartThermalLoop sonde périodiquement la température GPU (nvidia-smi) sans bloquer l'inférence.
+// StartThermalLoop sonde périodiquement la température et la VRAM réelle GPU (nvidia-smi).
 func (c *Collector) StartThermalLoop(ctx context.Context) {
-	ticker := time.NewTicker(3 * time.Second)
+	updateOnce := func() {
+		gpuTemp, vramUsed, vramTotal := probeNvidiaGPU()
+		c.Update(func(s *engine.TelemetrySnapshot) {
+			if gpuTemp > 0 {
+				s.GPUTempC = gpuTemp
+			}
+			if vramTotal > 0 {
+				s.VRAMUsedMB = vramUsed
+				s.VRAMTotalMB = vramTotal
+			}
+		})
+	}
+	updateOnce()
+	ticker := time.NewTicker(2 * time.Second)
 	go func() {
 		defer ticker.Stop()
 		for {
@@ -83,31 +96,32 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				gpuTemp := probeNvidiaGPUTempC()
-				c.Update(func(s *engine.TelemetrySnapshot) {
-					if gpuTemp > 0 {
-						s.GPUTempC = gpuTemp
-					}
-				})
+				updateOnce()
 			}
 		}
 	}()
 }
 
-func probeNvidiaGPUTempC() float64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+func probeNvidiaGPU() (tempC, memUsedMB, memTotalMB float64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits")
+	cmd := exec.CommandContext(ctx, "nvidia-smi",
+		"--query-gpu=temperature.gpu,memory.used,memory.total",
+		"--format=csv,noheader,nounits")
 	out, err := cmd.Output()
 	if err != nil {
-		return 0
+		return 0, 0, 0
 	}
 	line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
-	v, err := strconv.ParseFloat(line, 64)
-	if err != nil {
-		return 0
+	parts := strings.Split(line, ",")
+	if len(parts) >= 1 {
+		tempC, _ = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
 	}
-	return v
+	if len(parts) >= 3 {
+		memUsedMB, _ = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		memTotalMB, _ = strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
+	}
+	return tempC, memUsedMB, memTotalMB
 }
 
 // PrometheusFormat exporte toutes les métriques de la Section 10 au format Prometheus.
