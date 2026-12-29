@@ -654,10 +654,14 @@ func (p *Passeur) generateWithLlamaOnThread(
 
 	for generated < maxTokens {
 		if err := ctx.Err(); err != nil {
-			// Même après Stop, history ne contient que les tokens déjà committés dans n_past :
-			// on conserve le KV/GDN pour éviter de tout re-prefill au prochain message !
+			// Seuls history[:len-1] ont été réellement décodés dans g_llama.n_past
+			// (le dernier nextTok samplé n'a pas encore été repassé à llama_decode).
 			p.mu.Lock()
-			p.kvTokens = append([]int32(nil), history...)
+			if len(history) > 1 {
+				p.kvTokens = append([]int32(nil), history[:len(history)-1]...)
+			} else {
+				p.kvTokens = nil
+			}
 			p.mu.Unlock()
 			return GenerateResult{}, err
 		}
@@ -718,9 +722,13 @@ func (p *Passeur) generateWithLlamaOnThread(
 		}
 	}
 
-	// Mémorise les tokens présents dans le KV/GDN pour réutilisation incrémentale au tour suivant
+	// Mémorise exactement les tokens présents dans g_llama.n_past (sans le dernier nextTok non encore décodé)
 	p.mu.Lock()
-	p.kvTokens = append([]int32(nil), history...)
+	if len(history) > 1 {
+		p.kvTokens = append([]int32(nil), history[:len(history)-1]...)
+	} else {
+		p.kvTokens = nil
+	}
 	p.mu.Unlock()
 
 	decodeDur := time.Since(decodeStart).Seconds()
