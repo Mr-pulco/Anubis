@@ -1220,8 +1220,9 @@
 
                 if (voiceEnabled) {
                   speechBuf += piece;
-                  const cut = speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/)
-                    || (speechBuf.length >= 28 ? speechBuf.match(/^([\s\S]*?[,;:])([\s\S]*)$/) : null);
+                  const trimmedBuf = speechBuf.trimStart();
+                  const cut = (trimmedBuf.length >= 10 && speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/))
+                    || (trimmedBuf.length >= 75 && speechBuf.match(/^([\s\S]*?[,;:])([\s\S]*)$/));
                   if (cut) {
                     speakText(cut[1]);
                     speechBuf = cut[2];
@@ -1619,6 +1620,20 @@
         .replace(/https?:\/\/\S+/g, " ")
         .replace(/\(c\)|©|®|™|•|—|–/gi, " ")
         .replace(/\b[a-zA-Z0-9]\)/g, " ")
+        .replace(/\.{3,}/g, ", ")
+        .replace(/\btok\/s\b/gi, "tokens par seconde")
+        .replace(/\bVRAM\b/g, "mémoire vidéo")
+        .replace(/\bGPU\b/g, "carte graphique")
+        .replace(/\bCPU\b/g, "processeur")
+        .replace(/\bRAM\b/g, "mémoire vive")
+        .replace(/\bSSD\b/g, "disque")
+        .replace(/\bbugs?\b/gi, "beugue")
+        .replace(/\bservers?\b/gi, "serveur")
+        .replace(/\bprompts?\b/gi, "requête")
+        .replace(/\bpresets?\b/gi, "préréglage")
+        .replace(/\bdebug(ger|ging)?\b/gi, "débogage")
+        .replace(/\bok\b/gi, "okay")
+        .replace(/\betc\./gi, "et cétéra")
         .replace(/[`*_#>|]/g, " ")
         .replace(/\s+/g, " ")
         .trim();

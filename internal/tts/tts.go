@@ -95,7 +95,7 @@ import supertonic
 st_tts = supertonic.TTS(auto_download=False)
 st_styles = {name: st_tts.get_voice_style(name) for name in st_tts.voice_style_names}
 # Warm-up ONNX Runtime
-st_tts.synthesize("Bonjour.", voice_style=st_styles.get("M3", next(iter(st_styles.values()))), total_steps=6, speed=1.05, lang="fr")
+st_tts.synthesize("Bonjour.", voice_style=st_styles.get("M3", next(iter(st_styles.values()))), total_steps=8, speed=1.05, lang="fr")
 
 def parse_speed(rate_str):
     try:
@@ -118,7 +118,7 @@ def synth_supertonic(text, voice_id, rate_str, pitch_str):
     base_speed = parse_speed(rate_str)
     pf = parse_pitch_factor(pitch_str)
     gen_speed = max(0.65, min(1.75, base_speed / pf))
-    wav, _ = st_tts.synthesize(text, voice_style=style, total_steps=6, speed=gen_speed, silence_duration=0.15, lang="fr")
+    wav, _ = st_tts.synthesize(text, voice_style=style, total_steps=8, speed=gen_speed, silence_duration=0.05, lang="fr")
     samples = wav[0].astype(np.float32)
     if abs(pf - 1.0) > 0.01 and len(samples) > 16:
         new_len = max(16, int(round(len(samples) / pf)))
