@@ -848,10 +848,25 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		avoidStr = "\nNe répète pas ces remarques déjà dites : " + strings.Join(recent, " | ")
 	}
 
+	angles := []string{
+		"Taquine gentiment l'utilisateur sur ce qu'il fait dans sa fenêtre actuelle.",
+		"Donne un petit conseil rapide ou une idée pratique sans être scolaire.",
+		"Fais une remarque complice ou décalée sur l'heure qu'il est ou son rythme.",
+		"Pose une petite question sarcastique ou drôle comme un pote à côté.",
+		"Réagis avec humour à son activité actuelle en changeant de sujet.",
+	}
+	angle := angles[int(time.Now().UnixNano()/1000)%len(angles)]
+
+	ctxInfo := fmt.Sprintf("Heure=%s, application='%s', fenêtre='%s'", time.Now().Format("15h04"), app, title)
+	if reason == "alerte thermique" {
+		ctxInfo += fmt.Sprintf(" (alerte : processeur à %.0f°C, carte graphique à %.0f°C)", snap.CPUTempC, snap.GPUTempC)
+	}
+
 	userObs := fmt.Sprintf(
-		"Activité PC actuelle : application='%s', fenêtre='%s', GPU=%.0f°C, CPU=%.0f°C, raison=%s.%s\n"+
-			"Fais un seul commentaire spontané (1 à 2 phrases très courtes, max 25 mots), comme un pote un peu sarcastique mais utile qui observe ton écran. Français pur, sans anglicisme ni guillemets.",
-		app, title, snap.GPUTempC, snap.CPUTempC, reason, avoidStr,
+		"Contexte : %s.%s\nConsigne : %s\n"+
+			"Fais un seul commentaire spontané (1 à 2 phrases très courtes, max 24 mots), familier et naturel. "+
+			"NE PARLE JAMAIS de température, processeur, carte graphique ou PowerShell (sauf alerte critique). Français pur, sans guillemets.",
+		ctxInfo, avoidStr, angle,
 	)
 	msgs := []balance.Message{
 		{Role: "system", Content: voicePreset.SystemPrompt},

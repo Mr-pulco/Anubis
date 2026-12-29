@@ -56,7 +56,7 @@ func (t *Tracker) ShouldReact(app, title string, gpuTemp, cpuTemp float64, force
 	defer t.mu.Unlock()
 
 	now := time.Now()
-	thermalCrit := (gpuTemp >= 84 || cpuTemp >= 92) && (t.lastThermalAt.IsZero() || now.Sub(t.lastThermalAt) >= 120*time.Second)
+	thermalCrit := (gpuTemp >= 86 || cpuTemp >= 95) && (t.lastThermalAt.IsZero() || now.Sub(t.lastThermalAt) >= 300*time.Second)
 
 	if !force && !thermalCrit && !t.nextAllowedAt.IsZero() && now.Before(t.nextAllowedAt) {
 		return false, "repos"

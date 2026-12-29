@@ -53,5 +53,8 @@ func ObserveForeground() (app string, title string) {
 	}
 
 	title = sanitizeTitle(title)
+	if strings.EqualFold(title, "Anubis Compagnon") {
+		return "Bureau", "Bureau Windows"
+	}
 	return app, title
 }
