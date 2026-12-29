@@ -251,6 +251,50 @@ func (m *Manager) SetActive(id string) (engine.CalibrationPreset, error) {
 	return p, nil
 }
 
+// PresetPatch permet de modifier à chaud le system prompt et les paramètres du preset actif.
+type PresetPatch struct {
+	SystemPrompt       *string  `json:"system_prompt,omitempty"`
+	Temperature        *float32 `json:"temperature,omitempty"`
+	TopP               *float32 `json:"top_p,omitempty"`
+	RepeatPenalty      *float32 `json:"repeat_penalty,omitempty"`
+	MaxOutputTokens    *int     `json:"max_output_tokens,omitempty"`
+	MaxCPUThreads      *int     `json:"max_cpu_threads,omitempty"`
+	MaxContextTokens   *int     `json:"max_context_tokens,omitempty"`
+}
+
+func (m *Manager) UpdateActive(patch PresetPatch) (engine.CalibrationPreset, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.presets[m.active]
+	if !ok {
+		return engine.CalibrationPreset{}, fmt.Errorf("presets: aucun profil actif")
+	}
+	if patch.SystemPrompt != nil {
+		p.SystemPrompt = *patch.SystemPrompt
+	}
+	if patch.Temperature != nil {
+		p.Sampling.Temperature = *patch.Temperature
+	}
+	if patch.TopP != nil {
+		p.Sampling.TopP = *patch.TopP
+	}
+	if patch.RepeatPenalty != nil {
+		p.Sampling.RepeatPenalty = *patch.RepeatPenalty
+	}
+	if patch.MaxOutputTokens != nil && *patch.MaxOutputTokens > 0 {
+		p.Thinking.MaxOutputTokens = *patch.MaxOutputTokens
+	}
+	if patch.MaxCPUThreads != nil && *patch.MaxCPUThreads > 0 {
+		p.Thermal.MaxCPUThreads = *patch.MaxCPUThreads
+	}
+	if patch.MaxContextTokens != nil && *patch.MaxContextTokens >= 1024 {
+		p.Compactor.MaxContextTokens = *patch.MaxContextTokens
+		p.MaxKVContextTokens = *patch.MaxContextTokens
+	}
+	m.presets[m.active] = p
+	return p, nil
+}
+
 // ResolveFreeTextExperts détermine une liste d'experts MoE à préchauffer à partir d'un texte libre
 // (utilisé par POST /v1/experts/preheat en mode free_text).
 func (m *Manager) ResolveFreeTextExperts(text string) ([]uint32, string) {

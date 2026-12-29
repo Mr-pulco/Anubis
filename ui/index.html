@@ -364,6 +364,37 @@
       font-family: var(--mono); font-size: 10.5px; line-height: 1.5; color: var(--text-soft);
       white-space: pre-wrap; word-break: break-word;
     }
+
+    /* === MODAL PARAMÈTRES === */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+      display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 560px; background: var(--bg-elev);
+      border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      font-size: 14px; font-weight: 600;
+    }
+    .modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; max-height: 75vh; overflow-y: auto; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-family: var(--mono); font-size: 11px; color: var(--text-soft); text-transform: uppercase; letter-spacing: .5px; }
+    .field textarea, .field input {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; outline: none;
+    }
+    .field textarea { resize: vertical; min-height: 96px; font-family: var(--sans); line-height: 1.45; }
+    .field textarea:focus, .field input:focus { border-color: var(--accent); }
+    .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .modal-foot {
+      display: flex; justify-content: flex-end; gap: 8px;
+      padding: 12px 18px; border-top: 1px solid var(--border); background: var(--bg-card);
+    }
   </style>
 </head>
 <body>
@@ -396,6 +427,7 @@
           <button class="theme-btn" data-set-theme="zinc-dark">Neutre</button>
           <button class="theme-btn" data-set-theme="mist-light">Clair</button>
         </div>
+        <button class="icon-btn" onclick="openSettings()">Paramètres</button>
         <button class="icon-btn" onclick="toggleInspector()">Inspecteur</button>
       </div>
     </header>
@@ -442,6 +474,52 @@
           <pre id="logs">Chargement...</pre>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- MODAL PARAMÈTRES & SYSTEM PROMPT -->
+  <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Paramètres — <span id="cfgPresetName" style="color:var(--accent)"></span></span>
+        <button class="copy-btn" onclick="closeSettings()">Fermer</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="cfgSysPrompt">System Prompt</label>
+          <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
+        </div>
+        <div class="fields-grid">
+          <div class="field">
+            <label for="cfgTemp">Température</label>
+            <input id="cfgTemp" type="number" step="0.05" min="0" max="2" />
+          </div>
+          <div class="field">
+            <label for="cfgTopP">Top-P</label>
+            <input id="cfgTopP" type="number" step="0.05" min="0.05" max="1" />
+          </div>
+          <div class="field">
+            <label for="cfgRep">Repeat Penalty</label>
+            <input id="cfgRep" type="number" step="0.02" min="1" max="2" />
+          </div>
+          <div class="field">
+            <label for="cfgMaxTok">Max Output Tokens</label>
+            <input id="cfgMaxTok" type="number" step="128" min="64" max="8192" />
+          </div>
+          <div class="field">
+            <label for="cfgThreads">Threads CPU</label>
+            <input id="cfgThreads" type="number" step="1" min="1" max="16" />
+          </div>
+          <div class="field">
+            <label for="cfgCtx">Contexte Max (La Balance)</label>
+            <input id="cfgCtx" type="number" step="1024" min="1024" max="32768" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-subtle" onclick="closeSettings()">Annuler</button>
+        <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
+      </div>
     </div>
   </div>
 
@@ -881,20 +959,60 @@
       if (e.key === "Escape" && abortCtrl) stopChat();
     });
 
-    // === PRESETS, LOGS, TELEMETRY ===
+    // === PRESETS, PARAMÈTRES, LOGS, TELEMETRY ===
+    let presetsCache = [];
     async function loadPresets() {
       const res = await fetch("/v1/presets");
       const data = await res.json();
       activePreset = data.active;
+      presetsCache = data.presets || [];
       const el = document.getElementById("presets");
       el.innerHTML = "";
-      (data.presets || []).forEach(p => {
+      presetsCache.forEach(p => {
         const btn = document.createElement("button");
         btn.className = "preset-item" + (p.id === activePreset ? " active" : "");
         btn.innerHTML = `<div><div class="title">${p.name}</div><div class="sub">K=${p.active_experts_top_k} · ${p.thermal.power_profile}</div></div><span class="preset-badge">${p.id === activePreset ? "ACTIF" : p.expert_vram_budget_mb + "M"}</span>`;
         btn.onclick = () => activatePreset(p.id);
         el.appendChild(btn);
       });
+    }
+
+    function openSettings() {
+      const p = presetsCache.find(x => x.id === activePreset);
+      if (!p) return;
+      document.getElementById("cfgPresetName").textContent = p.name;
+      document.getElementById("cfgSysPrompt").value = p.system_prompt || "";
+      document.getElementById("cfgTemp").value = p.sampling.temperature;
+      document.getElementById("cfgTopP").value = p.sampling.top_p;
+      document.getElementById("cfgRep").value = p.sampling.repeat_penalty;
+      document.getElementById("cfgMaxTok").value = p.thinking.max_output_tokens;
+      document.getElementById("cfgThreads").value = p.thermal.max_cpu_threads;
+      document.getElementById("cfgCtx").value = p.compactor.max_context_tokens;
+      document.getElementById("settingsModal").classList.add("open");
+    }
+
+    function closeSettings() {
+      document.getElementById("settingsModal").classList.remove("open");
+    }
+
+    async function saveSettings() {
+      const payload = {
+        system_prompt: document.getElementById("cfgSysPrompt").value,
+        temperature: parseFloat(document.getElementById("cfgTemp").value),
+        top_p: parseFloat(document.getElementById("cfgTopP").value),
+        repeat_penalty: parseFloat(document.getElementById("cfgRep").value),
+        max_output_tokens: parseInt(document.getElementById("cfgMaxTok").value, 10),
+        max_cpu_threads: parseInt(document.getElementById("cfgThreads").value, 10),
+        max_context_tokens: parseInt(document.getElementById("cfgCtx").value, 10)
+      };
+      await fetch("/v1/presets/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      closeSettings();
+      await loadPresets();
+      refreshLogs();
     }
 
     async function activatePreset(id) {

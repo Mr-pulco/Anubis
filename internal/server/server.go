@@ -84,6 +84,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
 	s.mux.HandleFunc("GET /v1/presets", s.handleListPresets)
 	s.mux.HandleFunc("POST /v1/presets/activate", s.handleActivatePreset)
+	s.mux.HandleFunc("POST /v1/presets/update", s.handleUpdatePreset)
 	s.mux.HandleFunc("POST /v1/experts/preheat", s.handlePreheat)
 	s.mux.HandleFunc("GET /v1/telemetry/stream", s.handleTelemetrySSE)
 	s.mux.HandleFunc("GET /v1/logs", s.handleLogs)
@@ -536,6 +537,26 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 		"switch_ms":        switchMs,
 		"power_profile":    p.Thermal.PowerProfile,
 	})
+}
+
+func (s *Server) handleUpdatePreset(w http.ResponseWriter, r *http.Request) {
+	var patch presets.PresetPatch
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
+		return
+	}
+	p, err := s.presets.UpdateActive(patch)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	threads := uint32(p.Thermal.MaxCPUThreads)
+	if threads > 0 {
+		s.passeur.SetThreads(threads, 8)
+	}
+	log.Printf("[Preset] Paramètres mis à jour sur '%s' (threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d)",
+		p.ID, p.Thermal.MaxCPUThreads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens)
+	writeJSON(w, http.StatusOK, map[string]any{"preset": p})
 }
 
 func (s *Server) handlePreheat(w http.ResponseWriter, r *http.Request) {
