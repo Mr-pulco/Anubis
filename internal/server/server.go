@@ -327,6 +327,10 @@ func formatChatML(msgs []balance.Message, enableThinking bool) string {
 		b.WriteString("<|im_start|>")
 		b.WriteString(role)
 		b.WriteByte('\n')
+		// Conserve un préfixe token-pour-token identique entre les tours pour L'Embaumement incrémental
+		if role == "assistant" && !enableThinking && !strings.HasPrefix(m.Content, "<think>") {
+			b.WriteString("<think>\n\n</think>\n\n")
+		}
 		b.WriteString(m.Content)
 		b.WriteString("<|im_end|>\n")
 	}

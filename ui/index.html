@@ -22,6 +22,10 @@
       --accent-soft: rgba(122, 162, 212, 0.13);
       --ok: #5bb98c;
       --danger: #e06c75;
+      --t-cool: #4ade80;
+      --t-warm: #facc15;
+      --t-hot: #fb923c;
+      --t-crit: #f87171;
       --user-bg: #20252f;
       --shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
       --syn-kw: #8ab4f8;
@@ -149,6 +153,10 @@
     .stat .k { font-size: 10px; color: var(--text-muted); letter-spacing: .6px; text-transform: uppercase; }
     .stat .v { color: var(--text); font-weight: 600; }
     .stat.primary .v { color: var(--accent); font-size: 13px; }
+    .temp-cool { color: var(--t-cool, #4ade80) !important; }
+    .temp-warm { color: var(--t-warm, #facc15) !important; }
+    .temp-hot  { color: var(--t-hot, #fb923c) !important; }
+    .temp-crit { color: var(--t-crit, #f87171) !important; }
     #spark { width: 58px; height: 18px; display: block; opacity: .9; }
 
     .controls { display: flex; align-items: center; gap: 8px; }
@@ -380,7 +388,8 @@
         </div>
         <div class="stat"><span class="k">TTFT</span><span class="v" id="m_ttft">—</span></div>
         <div class="stat"><span class="k">VRAM</span><span class="v" id="m_vram">—</span></div>
-        <div class="stat"><span class="k">GPU</span><span class="v" id="m_temp">—</span></div>
+        <div class="stat"><span class="k">GPU</span><span class="v" id="m_temp_gpu">—</span></div>
+        <div class="stat"><span class="k">CPU</span><span class="v" id="m_temp_cpu">—</span></div>
       </div>
 
       <div class="controls">
@@ -935,6 +944,14 @@
       } catch (_) {}
     }
 
+    function tempClass(val, warnAt, hotAt, critAt) {
+      if (!val || val <= 0) return "";
+      if (val >= critAt) return "temp-crit";
+      if (val >= hotAt) return "temp-hot";
+      if (val >= warnAt) return "temp-warm";
+      return "temp-cool";
+    }
+
     function connectTelemetry() {
       const es = new EventSource("/v1/telemetry/stream");
       es.onopen = () => { if (!abortCtrl) document.getElementById("sseDot").className = "brand-dot ok"; };
@@ -948,7 +965,17 @@
         if (s.ttft_ms > 0) document.getElementById("m_ttft").textContent = `${s.ttft_ms.toFixed(0)} ms`;
         const vramTot = s.vram_total_mb > 0 ? s.vram_total_mb : (s.vram_budget_mb || 0);
         document.getElementById("m_vram").textContent = `${(s.vram_used_mb || 0).toFixed(0)}/${vramTot.toFixed(0)}M`;
-        document.getElementById("m_temp").textContent = `${(s.gpu_temp_c || 0).toFixed(0)}°C` + (s.thermal_throttled ? "!" : "");
+
+        const gEl = document.getElementById("m_temp_gpu");
+        const g = s.gpu_temp_c || 0;
+        gEl.textContent = g > 0 ? `${g.toFixed(0)}°C` : "—";
+        gEl.className = "v " + tempClass(g, 65, 78, 85);
+
+        const cEl = document.getElementById("m_temp_cpu");
+        const c = s.cpu_temp_c || 0;
+        cEl.textContent = c > 0 ? `${c.toFixed(0)}°C` : "—";
+        cEl.className = "v " + tempClass(c, 70, 84, 92);
+
         document.getElementById("m_preset").textContent = s.active_preset || "—";
       };
     }

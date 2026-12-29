@@ -73,13 +73,17 @@ func (c *Collector) Snapshot() engine.TelemetrySnapshot {
 	return c.snapshot
 }
 
-// StartThermalLoop sonde périodiquement la température et la VRAM réelle GPU (nvidia-smi).
+// StartThermalLoop sonde périodiquement la température GPU (nvidia-smi), CPU (WMI/ACPI) et la VRAM réelle.
 func (c *Collector) StartThermalLoop(ctx context.Context) {
 	updateOnce := func() {
 		gpuTemp, vramUsed, vramTotal := probeNvidiaGPU()
+		cpuTemp := probeCPUTempC()
 		c.Update(func(s *engine.TelemetrySnapshot) {
 			if gpuTemp > 0 {
 				s.GPUTempC = gpuTemp
+			}
+			if cpuTemp > 0 {
+				s.CPUTempC = cpuTemp
 			}
 			if vramTotal > 0 {
 				s.VRAMUsedMB = vramUsed
@@ -88,7 +92,7 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 		})
 	}
 	updateOnce()
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(2500 * time.Millisecond)
 	go func() {
 		defer ticker.Stop()
 		for {
@@ -100,6 +104,41 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+func probeCPUTempC() float64 {
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	ps := `
+$t = 0
+try {
+  $lhm = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Where-Object { $_.SensorType -eq 'Temperature' -and ($_.Name -match 'Core|Package|Tctl|CPU') } | Select-Object -First 1 -ExpandProperty Value
+  if ($lhm) { $t = [double]$lhm }
+} catch {}
+if ($t -le 0) {
+  try {
+    $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Sort-Object CurrentTemperature -Descending | Select-Object -First 1 -ExpandProperty CurrentTemperature
+    if ($tz) { $t = ($tz - 2732) / 10.0 }
+  } catch {}
+}
+if ($t -le 0) {
+  try {
+    $perf = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Sort-Object HighPrecisionTemperature -Descending | Select-Object -First 1 -ExpandProperty HighPrecisionTemperature
+    if ($perf) { $t = ($perf / 10.0) - 273.15 }
+  } catch {}
+}
+[math]::Round($t, 1)
+`
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	val, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(string(out)), ",", "."), 64)
+	if err != nil || val < 20 || val > 115 {
+		return 0
+	}
+	return val
 }
 
 func probeNvidiaGPU() (tempC, memUsedMB, memTotalMB float64) {

@@ -547,6 +547,8 @@ func (p *Passeur) generateWithLlamaOnThread(
 	if reuseLen == 0 {
 		p.bridge.KVClear()
 		p.kvTokens = nil
+	} else {
+		log.Printf("[Embaumement] KV/GDN réutilisé: %d/%d tokens (delta prefill=%d)", reuseLen, len(toks), len(toks)-reuseLen)
 	}
 	p.mu.Unlock()
 
@@ -607,11 +609,13 @@ func (p *Passeur) generateWithLlamaOnThread(
 		hitEOS := false
 		for _, nextTok := range accepted {
 			if p.bridge.IsEOS(nextTok) {
+				history = append(history, nextTok)
 				hitEOS = true
 				break
 			}
 			piece, _ := p.bridge.TokenToPiece(nextTok)
 			if strings.Contains(piece, "<|im_end|>") || strings.Contains(piece, "<|endoftext|>") {
+				history = append(history, nextTok)
 				hitEOS = true
 				break
 			}
