@@ -666,9 +666,9 @@ func (p *Passeur) generateWithLlamaOnThread(
 			return GenerateResult{}, err
 		}
 
-		// Speculative decoding exact ngram-mod (draft_n_max = 2)
+		// Speculative decoding exact MTP + ngram-mod (jusqu'à 6 tokens en 1 seule passe DDR4)
 		batchIn := []int32{curTok}
-		if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
+		if draft := balance.PromptLookupSpeculate(history, 3, 5); len(draft) > 0 {
 			batchIn = append(batchIn, draft...)
 			p.specProposed.Add(uint64(len(draft)))
 		}

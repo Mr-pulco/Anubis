@@ -459,7 +459,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.spec_disabled = (cparams.n_rs_seq == 0) ? 1 : 0;
     g_llama.prng = 0x51A7BEEFu;
     if (g_llama.batch_init) {
-        g_llama.spec_batch = g_llama.batch_init(4, 0, 1);
+        g_llama.spec_batch = g_llama.batch_init(8, 0, 1);
         g_llama.spec_batch_ready = 1;
     }
     g_llama.active = 1;
@@ -687,8 +687,8 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         return ANUBIS_ERR_NO_BACKEND;
     }
 
-    /* Construit le batch local : [curTok] + draft MTP (prioritaire) ou draft ngram-mod */
-    int32_t local_in[3];
+    /* Construit le batch local (jusqu'à 6 tokens) : [curTok] + draft MTP + chaîne ngram-mod */
+    int32_t local_in[6];
     uint32_t local_cnt = 1;
     local_in[0] = input_tokens[0];
 
@@ -697,13 +697,15 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
             local_in[1] = g_llama.mtp_draft_tok;
             local_cnt = 2;
             g_llama.has_mtp_draft = 0;
-            /* Combine MTP (pos 1) + ngram-mod (pos 2) si disponible pour vérifier 3 tokens en 1 passe */
+            /* Chaîne MTP (pos 1) + ngram-mod (pos 2..5) jusqu'à 6 tokens en 1 seule passe DDR4 */
             if (count > 2 && input_tokens[1] == local_in[1]) {
-                local_in[2] = input_tokens[2];
-                local_cnt = 3;
+                uint32_t lim = count > 6 ? 6 : count;
+                for (uint32_t i = 2; i < lim; ++i) {
+                    local_in[local_cnt++] = input_tokens[i];
+                }
             }
         } else if (count > 1) {
-            local_cnt = count > 3 ? 3 : count;
+            local_cnt = count > 6 ? 6 : count;
             for (uint32_t i = 1; i < local_cnt; ++i) {
                 local_in[i] = input_tokens[i];
             }

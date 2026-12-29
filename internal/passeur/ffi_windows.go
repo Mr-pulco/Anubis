@@ -329,8 +329,8 @@ func (b *NativeBridge) DecodeSpeculative(inputTokens []int32, temp float32) ([]i
 		return nil, nil
 	}
 	outCap := len(inputTokens)
-	if outCap < 4 {
-		outCap = 4 // MTP in-process peut accepter 2+ tokens même quand len(inputTokens)==1
+	if outCap < 8 {
+		outCap = 8 // Supporte jusqu'à 6+ tokens acceptés en 1 passe (MTP + ngram-mod)
 	}
 	out := make([]int32, outCap)
 	var accepted uint32
