@@ -184,45 +184,64 @@
     .icon-btn.active { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
     .icon-btn.icon-only { padding: 5px 7px; }
 
-    /* === MASCOTTE ANUBIS FLOTTANTE (PERSONNAGE COMPLET PIXEL ART) === */
+    /* === MASCOTTE ANUBIS FLOTTANTE (PERSONNAGE HAUTE RÉSOLUTION INTERACTIF) === */
     .mascot-buddy {
-      position: fixed; right: 356px; bottom: 92px; z-index: 60;
-      display: flex; flex-direction: column; align-items: center; gap: 4px;
-      padding: 6px 8px; border-radius: 12px;
-      background: rgba(18, 20, 24, 0.72); backdrop-filter: blur(6px);
-      border: 1px solid var(--border); box-shadow: var(--shadow);
+      position: fixed; right: 356px; bottom: 88px; z-index: 60;
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      padding: 8px 10px; border-radius: 14px;
+      background: rgba(24, 28, 36, 0.84); backdrop-filter: blur(8px);
+      border: 1px solid var(--border-strong); box-shadow: var(--shadow);
       cursor: grab; user-select: none; touch-action: none;
       transition: border-color .2s ease, box-shadow .2s ease;
     }
-    [data-theme="mist-light"] .mascot-buddy { background: rgba(242, 244, 247, 0.85); }
-    .mascot-buddy:hover { border-color: var(--border-strong); }
+    [data-theme="mist-light"] .mascot-buddy { background: rgba(242, 244, 247, 0.92); }
+    .mascot-buddy:hover { border-color: var(--accent); }
     .mascot-buddy.dragging { cursor: grabbing; border-color: var(--accent); }
-    .mascot-buddy.minimized .mascot { width: 34px; height: 46px; }
-    .mascot { width: 76px; height: 104px; display: block; image-rendering: pixelated; transition: transform .2s ease, width .15s ease, height .15s ease; }
-    .mascot-bar { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: center; }
+    .mascot-buddy.minimized .mascot { width: 52px; height: 65px; }
+    .mascot-bubble {
+      display: none; position: absolute; bottom: calc(100% + 10px); right: 0;
+      min-width: 170px; max-width: 260px; padding: 8px 10px; border-radius: 10px;
+      background: var(--bg-card); border: 1px solid var(--accent); color: var(--text);
+      font-family: var(--sans); font-size: 11.5px; line-height: 1.4;
+      box-shadow: var(--shadow); pointer-events: none;
+    }
+    .mascot-bubble.visible { display: block; animation: anubis-pop .16s ease-out; }
+    @keyframes anubis-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .mascot { width: 112px; height: 140px; display: block; image-rendering: pixelated; transition: transform .2s ease, width .15s ease, height .15s ease; }
+    .mascot-bar { display: flex; align-items: center; gap: 6px; width: 100%; justify-content: space-between; }
     .mascot-state {
       font-family: var(--mono); font-size: 9.5px; letter-spacing: .8px;
       text-transform: uppercase; color: var(--text-soft);
     }
-    .mascot .eye { fill: var(--accent); transition: fill .2s ease; }
-    .mascot .staff-glow { fill: #d4a843; opacity: .55; transition: fill .2s ease, opacity .2s ease; }
+    .mascot-btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text-soft);
+      font-family: var(--mono); font-size: 9.5px; padding: 2px 6px; border-radius: 6px;
+      cursor: pointer; line-height: 1.3;
+    }
+    .mascot-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .mascot-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+    .mascot .eye { fill: #fbbf24; transition: fill .2s ease; }
     .mascot .aura { fill: none; transition: fill .2s ease; }
+    .mascot .jaw { transition: transform .08s steps(2, end); }
     .mascot.state-idle { animation: anubis-bob 3.2s ease-in-out infinite; }
     .mascot.state-prefill { animation: anubis-think .9s ease-in-out infinite; }
-    .mascot.state-prefill .eye, .mascot.state-prefill .staff-glow { fill: #38bdf8; opacity: 1; }
-    .mascot.state-generating { animation: anubis-talk .38s steps(2, end) infinite; }
-    .mascot.state-generating .eye, .mascot.state-generating .staff-glow { fill: #4ade80; opacity: 1; }
-    .mascot.state-agent { animation: anubis-talk .34s steps(2, end) infinite; }
-    .mascot.state-agent .eye, .mascot.state-agent .staff-glow { fill: #c084fc; opacity: 1; }
+    .mascot.state-prefill .eye { fill: #38bdf8; }
+    .mascot.state-generating { animation: anubis-talk .42s steps(2, end) infinite; }
+    .mascot.state-generating .eye { fill: #4ade80; }
+    .mascot.state-speaking .jaw { animation: anubis-jaw .24s steps(2, end) infinite; }
+    .mascot.state-speaking .eye { fill: #fbbf24; }
+    .mascot.state-agent { animation: anubis-talk .36s steps(2, end) infinite; }
+    .mascot.state-agent .eye { fill: #c084fc; }
     .mascot.state-agent .aura { fill: rgba(192, 132, 252, 0.14); }
     .mascot.state-hot { animation: anubis-shake .45s ease-in-out infinite; }
-    .mascot.state-hot .eye, .mascot.state-hot .staff-glow { fill: #fb923c; opacity: 1; }
+    .mascot.state-hot .eye { fill: #fb923c; }
     .mascot.state-stopped .eye { fill: var(--text-muted); }
     .mascot.state-error { animation: anubis-shake .3s ease-in-out 2; }
-    .mascot.state-error .eye, .mascot.state-error .staff-glow { fill: #f87171; opacity: 1; }
+    .mascot.state-error .eye { fill: #f87171; }
     @keyframes anubis-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
     @keyframes anubis-think { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-2px) scale(1.03); } }
-    @keyframes anubis-talk { 0% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+    @keyframes anubis-talk { 0% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+    @keyframes anubis-jaw { 0%,100% { transform: translateY(0); } 50% { transform: translateY(1.2px); } }
     @keyframes anubis-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 
     /* === INSPECTEUR MULTI-ONGLETS === */
@@ -666,80 +685,112 @@
     </div>
   </div>
 
-  <!-- Personnage Anubis pixel-art déplaçable (profil égyptien) -->
-  <div id="anubisBuddy" class="mascot-buddy" title="Glisser pour déplacer · Double-clic pour réduire/agrandir">
-    <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 32 40" shape-rendering="crispEdges" aria-label="Personnage Anubis">
+  <!-- Personnage Anubis pixel-art haute résolution (sans sceptre, fort contraste, interactif + voix) -->
+  <div id="anubisBuddy" class="mascot-buddy" title="Clic : interagir · Glisser : déplacer · Double-clic : réduire">
+    <div id="mascotBubble" class="mascot-bubble"></div>
+    <svg id="anubisMascot" class="mascot state-idle" viewBox="0 0 48 60" shape-rendering="crispEdges" aria-label="Personnage Anubis">
       <!-- Aura agent -->
-      <rect class="aura" x="1" y="1" width="30" height="38" rx="3"/>
-      <!-- Sceptre Ouas tenu devant (droite) -->
-      <rect x="25" y="7" width="2" height="31" fill="#b78b28"/>
-      <rect x="24" y="6" width="4" height="2" fill="#d4a843"/>
-      <rect x="27" y="7" width="2" height="2" fill="#d4a843"/>
-      <rect class="staff-glow" x="24" y="4" width="3" height="2"/>
-      <rect x="24" y="37" width="4" height="1" fill="#d4a843"/>
+      <rect class="aura" x="1" y="1" width="46" height="58" rx="4"/>
 
-      <!-- Oreilles pointues de chacal (profil) -->
-      <rect x="10" y="2" width="2" height="7" fill="#111318"/>
-      <rect x="11" y="1" width="1" height="2" fill="#111318"/>
-      <rect x="13" y="2" width="3" height="7" fill="#171a21"/>
-      <rect x="14" y="1" width="1" height="2" fill="#171a21"/>
-      <rect x="14" y="3" width="1" height="5" fill="#d4a843"/>
+      <!-- Halo / Contour doré discret derrière la tête pour détacher du fond sombre -->
+      <rect x="14" y="2" width="12" height="19" fill="rgba(212,168,67,0.08)"/>
 
-      <!-- Coiffe Némès derrière la nuque (bleu & or) -->
-      <rect x="8" y="10" width="5" height="8" fill="#1e3a8a"/>
-      <rect x="7" y="13" width="2" height="6" fill="#1e3a8a"/>
-      <rect x="8" y="12" width="5" height="1" fill="#d4a843"/>
-      <rect x="7" y="15" width="5" height="1" fill="#d4a843"/>
-      <rect x="8" y="18" width="4" height="1" fill="#d4a843"/>
+      <!-- Oreilles pointues de chacal (grandes, bien découpées, contour clair) -->
+      <!-- Oreille arrière -->
+      <rect x="15" y="3" width="3" height="10" fill="#52607a"/>
+      <rect x="16" y="2" width="2" height="2" fill="#52607a"/>
+      <rect x="16" y="4" width="2" height="9" fill="#2d3648"/>
+      <!-- Oreille avant -->
+      <rect x="19" y="2" width="4" height="11" fill="#64748b"/>
+      <rect x="20" y="1" width="2" height="2" fill="#d4a843"/>
+      <rect x="20" y="3" width="2" height="10" fill="#2d3648"/>
+      <rect x="21" y="4" width="1" height="8" fill="#eab308"/>
 
-      <!-- Crâne & long museau de chacal vers la droite -->
-      <rect x="12" y="9" width="8" height="7" fill="#181b22"/>
-      <rect x="13" y="8" width="6" height="1" fill="#181b22"/>
-      <!-- Museau allongé -->
-      <rect x="19" y="11" width="6" height="3" fill="#181b22"/>
-      <rect x="20" y="14" width="4" height="1" fill="#111318"/>
-      <!-- Truffe & trait doré -->
-      <rect x="25" y="11" width="1" height="2" fill="#090a0d"/>
-      <rect x="12" y="9" width="7" height="1" fill="#d4a843"/>
-      <!-- Œil réactif -->
-      <rect x="16" y="10" width="3" height="2" fill="#0b0d11"/>
-      <rect class="eye" x="17" y="10" width="2" height="2"/>
+      <!-- Coiffe Némès bleu royal & or (retombe derrière et sur l'épaule) -->
+      <rect x="11" y="14" width="8" height="13" fill="#64748b"/>
+      <rect x="12" y="15" width="7" height="11" fill="#1d4ed8"/>
+      <rect x="10" y="19" width="3" height="8" fill="#1e40af"/>
+      <rect x="12" y="16" width="7" height="1" fill="#eab308"/>
+      <rect x="11" y="19" width="7" height="1" fill="#eab308"/>
+      <rect x="10" y="22" width="8" height="1" fill="#eab308"/>
+      <rect x="11" y="25" width="7" height="1" fill="#eab308"/>
 
-      <!-- Collier Ousekh doré -->
-      <rect x="10" y="16" width="10" height="3" fill="#d4a843"/>
-      <rect x="12" y="17" width="2" height="1" fill="#3b82f6"/>
-      <rect x="16" y="17" width="2" height="1" fill="#ef4444"/>
+      <!-- Crâne de chacal (bleu-nuit ardoise contrasté + contour clair) -->
+      <rect x="17" y="12" width="12" height="10" fill="#52607a"/>
+      <rect x="18" y="13" width="10" height="8" fill="#2d3648"/>
+      <!-- Bandeau frontal doré -->
+      <rect x="18" y="13" width="10" height="2" fill="#eab308"/>
 
-      <!-- Torse -->
-      <rect x="11" y="19" width="8" height="7" fill="#1d212a"/>
+      <!-- Long museau de chacal vers la droite -->
+      <rect x="27" y="15" width="11" height="4" fill="#52607a"/>
+      <rect x="28" y="16" width="9" height="3" fill="#364156"/>
+      <!-- Reflet museau -->
+      <rect x="28" y="16" width="7" height="1" fill="#4b5975"/>
+      <!-- Truffe nette -->
+      <rect x="37" y="15" width="2" height="3" fill="#0f172a"/>
+      <rect x="37" y="15" width="1" height="1" fill="#94a3b8"/>
 
-      <!-- Bras arrière + Croix Ânkh (gauche) -->
-      <rect x="9" y="19" width="2" height="6" fill="#171a21"/>
-      <rect x="7" y="23" width="3" height="2" fill="#171a21"/>
-      <rect x="5" y="24" width="3" height="2" fill="#d4a843"/>
-      <rect x="6" y="26" width="1" height="4" fill="#d4a843"/>
-      <rect x="4" y="27" width="5" height="1" fill="#d4a843"/>
+      <!-- Mâchoire inférieure animée quand Anubis parle -->
+      <g class="jaw">
+        <rect x="27" y="19" width="9" height="2" fill="#475569"/>
+        <rect x="27" y="19" width="8" height="1" fill="#242c3b"/>
+      </g>
 
-      <!-- Bras avant vers le sceptre (droite) -->
-      <rect x="19" y="19" width="5" height="3" fill="#1d212a"/>
-      <rect x="23" y="19" width="2" height="3" fill="#d4a843"/>
+      <!-- Œil d'Horus lumineux & khôl doré -->
+      <rect x="23" y="15" width="5" height="3" fill="#0f172a"/>
+      <rect x="22" y="16" width="1" height="1" fill="#eab308"/>
+      <rect x="28" y="16" width="1" height="1" fill="#eab308"/>
+      <rect class="eye" x="24" y="15" width="3" height="2"/>
 
-      <!-- Ceinture & Pagne Chendjyt -->
-      <rect x="11" y="25" width="8" height="2" fill="#d4a843"/>
-      <rect x="11" y="27" width="8" height="5" fill="#e2e8f0"/>
-      <rect x="14" y="27" width="3" height="6" fill="#d4a843"/>
-      <rect x="15" y="28" width="1" height="4" fill="#1e3a8a"/>
+      <!-- Collier Ousekh large en or et gemmes -->
+      <rect x="15" y="22" width="15" height="4" fill="#eab308"/>
+      <rect x="16" y="25" width="13" height="1" fill="#b45309"/>
+      <rect x="18" y="23" width="2" height="2" fill="#38bdf8"/>
+      <rect x="22" y="23" width="2" height="2" fill="#ef4444"/>
+      <rect x="26" y="23" width="2" height="2" fill="#38bdf8"/>
 
-      <!-- Jambes en marche & sandales -->
-      <rect x="11" y="32" width="3" height="6" fill="#171a21"/>
-      <rect x="16" y="32" width="3" height="6" fill="#1d212a"/>
-      <rect x="10" y="38" width="4" height="1" fill="#d4a843"/>
-      <rect x="16" y="38" width="5" height="1" fill="#d4a843"/>
+      <!-- Torse athlétique (contour net + muscle) -->
+      <rect x="16" y="26" width="13" height="11" fill="#52607a"/>
+      <rect x="17" y="26" width="11" height="10" fill="#2d3648"/>
+      <rect x="19" y="27" width="7" height="3" fill="#3b475e"/>
+
+      <!-- Bras arrière + Croix Ânkh dorée (gauche) -->
+      <rect x="12" y="26" width="4" height="10" fill="#52607a"/>
+      <rect x="13" y="27" width="3" height="8" fill="#2d3648"/>
+      <rect x="13" y="33" width="3" height="2" fill="#eab308"/>
+      <!-- Croix Ânkh -->
+      <rect x="8" y="34" width="4" height="3" fill="#eab308"/>
+      <rect x="9" y="35" width="2" height="1" fill="#1e293b"/>
+      <rect x="9" y="37" width="2" height="5" fill="#eab308"/>
+      <rect x="7" y="38" width="6" height="1" fill="#eab308"/>
+
+      <!-- Bras avant libre (droite) avec brassard or -->
+      <rect x="29" y="26" width="4" height="10" fill="#52607a"/>
+      <rect x="29" y="27" width="3" height="8" fill="#364156"/>
+      <rect x="29" y="33" width="3" height="2" fill="#eab308"/>
+
+      <!-- Ceinture or & Pagne Chendjyt blanc éclatant -->
+      <rect x="16" y="36" width="13" height="3" fill="#eab308"/>
+      <rect x="21" y="36" width="3" height="3" fill="#38bdf8"/>
+      <rect x="16" y="39" width="13" height="8" fill="#94a3b8"/>
+      <rect x="17" y="39" width="11" height="7" fill="#f1f5f9"/>
+      <!-- Tablier central doré -->
+      <rect x="21" y="39" width="4" height="9" fill="#eab308"/>
+      <rect x="22" y="40" width="2" height="6" fill="#1d4ed8"/>
+
+      <!-- Jambes musclées & sandales dorées -->
+      <rect x="17" y="47" width="4" height="9" fill="#52607a"/>
+      <rect x="18" y="47" width="3" height="8" fill="#2d3648"/>
+      <rect x="24" y="47" width="4" height="9" fill="#52607a"/>
+      <rect x="25" y="47" width="3" height="8" fill="#364156"/>
+      <rect x="16" y="55" width="6" height="2" fill="#eab308"/>
+      <rect x="24" y="55" width="6" height="2" fill="#eab308"/>
       <!-- Ombre sol -->
-      <rect x="8" y="39" width="16" height="1" fill="rgba(0,0,0,0.35)"/>
+      <rect x="13" y="57" width="20" height="2" fill="rgba(0,0,0,0.4)"/>
     </svg>
     <div class="mascot-bar">
       <span id="mascotState" class="mascot-state">VEILLE</span>
+      <button id="btnVoice" class="mascot-btn" onclick="toggleVoice(event)" title="Activer/couper la voix d'Anubis">Voix OFF</button>
     </div>
   </div>
 
@@ -1071,6 +1122,7 @@
 
     function stopChat() {
       if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; }
+      stopVoice();
     }
 
     function clearChat() {
@@ -1097,7 +1149,8 @@
       setGenerating(true);
 
       const t0 = performance.now();
-      let tFirst = 0, tokenCount = 0, fullReply = "", aborted = false;
+      let tFirst = 0, tokenCount = 0, fullReply = "", aborted = false, speechBuf = "";
+      if (voiceEnabled) stopVoice();
       const isAgent = document.getElementById("agentToggle").checked;
       document.getElementById("liveNote").textContent = "Prefill...";
       setMascotState("prefill", "PREFILL");
@@ -1143,6 +1196,15 @@
                 bot.wrap.dataset.raw = fullReply;
                 bot.bubble.innerHTML = renderAssistant(fullReply);
 
+                if (voiceEnabled) {
+                  speechBuf += piece;
+                  const cut = speechBuf.match(/^([\s\S]*?[.!?\n])([\s\S]*)$/);
+                  if (cut) {
+                    speakText(cut[1]);
+                    speechBuf = cut[2];
+                  }
+                }
+
                 const ttftMs = tFirst - t0;
                 const decSec = Math.max(0.001, (now - tFirst) / 1000);
                 const tokS = tokenCount > 1 ? (tokenCount - 1) / decSec : 0;
@@ -1169,10 +1231,14 @@
         }
       } finally {
         if (fullReply) messages.push({ role: "assistant", content: fullReply });
+        if (voiceEnabled && !aborted && speechBuf.trim()) {
+          speakText(speechBuf);
+          speechBuf = "";
+        }
         if (!aborted && tokenCount > 0) {
           const avg = tokenCount > 1 ? (tokenCount - 1) / Math.max(0.001, (performance.now() - tFirst) / 1000) : 0;
           document.getElementById("liveNote").innerHTML = `<b>${avg.toFixed(1)} tok/s</b> · ${tokenCount} toks`;
-          setMascotState("idle", "VEILLE");
+          if (!window.speechSynthesis?.speaking) setMascotState("idle", "VEILLE");
         }
         abortCtrl = null;
         setGenerating(false);
@@ -1441,6 +1507,7 @@
 
         document.getElementById("m_preset").textContent = s.active_preset || "—";
         document.getElementById("hw_preset").textContent = s.active_preset || "—";
+        lastTelemetrySnap = { tok, gpu: g, cpu: c };
 
         if (!abortCtrl && mascotManualState !== "error") {
           if (g >= 83 || c >= 90) {
@@ -1452,6 +1519,95 @@
       };
     }
 
+    // === VOIX (WEB SPEECH API) & INTERACTIONS ANUBIS ===
+    let voiceEnabled = localStorage.getItem("anubis_voice") === "1";
+    let bubbleTimer = null;
+
+    function refreshVoiceBtn() {
+      const btn = document.getElementById("btnVoice");
+      if (!btn) return;
+      btn.classList.toggle("active", voiceEnabled);
+      btn.textContent = voiceEnabled ? "Voix ON" : "Voix OFF";
+    }
+    refreshVoiceBtn();
+
+    function toggleVoice(e) {
+      if (e) e.stopPropagation();
+      voiceEnabled = !voiceEnabled;
+      localStorage.setItem("anubis_voice", voiceEnabled ? "1" : "0");
+      refreshVoiceBtn();
+      if (!voiceEnabled) {
+        stopVoice();
+      } else {
+        showMascotBubble("Voix activée.");
+        speakText("Voix activée. Je suis prêt.", true);
+      }
+    }
+
+    function stopVoice() {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (!abortCtrl && mascotManualState === "speaking") {
+        setMascotState("idle", "VEILLE");
+      }
+    }
+
+    function cleanSpeechText(raw) {
+      return raw
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/<think>[\s\S]*?<\/think>/gi, " ")
+        .replace(/>\s*\*\*\[Agent[^\n]*/g, " ")
+        .replace(/[`*_#>|]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function speakText(raw, force = false) {
+      if ((!voiceEnabled && !force) || !("speechSynthesis" in window)) return;
+      const txt = cleanSpeechText(raw);
+      if (!txt || txt.length < 2) return;
+      const u = new SpeechSynthesisUtterance(txt);
+      const voices = window.speechSynthesis.getVoices();
+      const fr = voices.find(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
+      if (fr) u.voice = fr;
+      u.lang = "fr-FR";
+      u.rate = 1.05;
+      u.onstart = () => {
+        if (!abortCtrl) setMascotState("speaking", "PARLE");
+      };
+      u.onend = () => {
+        if (!abortCtrl && !window.speechSynthesis.speaking) {
+          setMascotState("idle", "VEILLE");
+        }
+      };
+      window.speechSynthesis.speak(u);
+    }
+
+    function showMascotBubble(text, ms = 4200) {
+      const b = document.getElementById("mascotBubble");
+      if (!b) return;
+      b.textContent = text;
+      b.classList.add("visible");
+      clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(() => b.classList.remove("visible"), ms);
+    }
+
+    let lastTelemetrySnap = { tok: 0, gpu: 0, cpu: 0 };
+    function interactAnubis() {
+      const gpu = lastTelemetrySnap.gpu ? `${lastTelemetrySnap.gpu.toFixed(0)}°C` : "—";
+      const cpu = lastTelemetrySnap.cpu ? `${lastTelemetrySnap.cpu.toFixed(0)}°C` : "—";
+      const tok = lastTelemetrySnap.tok ? `${lastTelemetrySnap.tok.toFixed(1)} tok/s` : "prêt";
+      const lines = [
+        `Preset ${activePreset || "anubis"} · ${tok}. GPU ${gpu}, CPU ${cpu}.`,
+        `Je veille sur tes tenseurs. Active "Voix ON" si tu veux que je lise mes réponses.`,
+        `Double-clique sur moi pour me réduire, ou glisse-moi où tu veux.`
+      ];
+      const msg = lines[Math.floor(Math.random() * lines.length)];
+      showMascotBubble(msg, 5000);
+      if (voiceEnabled) speakText(msg, true);
+    }
+
     // === PERSONNAGE ANUBIS DÉPLAÇABLE ===
     (function initMascotDrag() {
       const buddy = document.getElementById("anubisBuddy");
@@ -1459,16 +1615,18 @@
       try {
         const saved = JSON.parse(localStorage.getItem("anubis_mascot_pos") || "null");
         if (saved && typeof saved.x === "number" && typeof saved.y === "number") {
-          buddy.style.left = Math.max(8, Math.min(window.innerWidth - 96, saved.x)) + "px";
-          buddy.style.top = Math.max(56, Math.min(window.innerHeight - 130, saved.y)) + "px";
+          buddy.style.left = Math.max(8, Math.min(window.innerWidth - 140, saved.x)) + "px";
+          buddy.style.top = Math.max(56, Math.min(window.innerHeight - 170, saved.y)) + "px";
           buddy.style.right = "auto";
           buddy.style.bottom = "auto";
         }
       } catch (_) {}
 
-      let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
+      let dragging = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0;
       buddy.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button")) return;
         dragging = true;
+        moved = false;
         buddy.classList.add("dragging");
         buddy.setPointerCapture(e.pointerId);
         const r = buddy.getBoundingClientRect();
@@ -1481,10 +1639,13 @@
       });
       buddy.addEventListener("pointermove", (e) => {
         if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
         const maxX = window.innerWidth - buddy.offsetWidth - 6;
         const maxY = window.innerHeight - buddy.offsetHeight - 6;
-        const nx = Math.max(6, Math.min(maxX, origX + (e.clientX - startX)));
-        const ny = Math.max(52, Math.min(maxY, origY + (e.clientY - startY)));
+        const nx = Math.max(6, Math.min(maxX, origX + dx));
+        const ny = Math.max(52, Math.min(maxY, origY + dy));
         buddy.style.left = nx + "px";
         buddy.style.top = ny + "px";
       });
@@ -1492,6 +1653,10 @@
         if (!dragging) return;
         dragging = false;
         buddy.classList.remove("dragging");
+        if (!moved) {
+          interactAnubis();
+          return;
+        }
         const r = buddy.getBoundingClientRect();
         localStorage.setItem("anubis_mascot_pos", JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
       };
