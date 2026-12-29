@@ -57,6 +57,9 @@ type Passeur struct {
 	// Extension 12.6 : Idle Shadow Calibration (fréquences observées)
 	shadowFreq map[uint32]uint64
 
+	// L'Embaumement incrémental : conserve les tokens déjà présents dans le KV/GDN actif
+	kvTokens []int32
+
 	// Fallback Go pur si anubis_core.dll non présent
 	fallbackStats CoreStats
 }
@@ -387,7 +390,6 @@ func (p *Passeur) generateWithLlama(
 	onToken func(piece string) error,
 	tStart time.Time,
 ) (GenerateResult, error) {
-	p.bridge.KVClear()
 	toks, err := p.bridge.Tokenize(promptText, 8192)
 	if err != nil {
 		return GenerateResult{}, err
@@ -396,9 +398,31 @@ func (p *Passeur) generateWithLlama(
 		return GenerateResult{}, fmt.Errorf("passeur: prompt vide après tokenisation llama.dll")
 	}
 
-	// Prefill chunked 512 tokens sur toks[:len-1] pour que le dernier token soit décodé une seule fois
+	// L'Embaumement incrémental : si l'historique existant est un préfixe exact du nouveau prompt,
+	// on réutilise le cache KV/GDN déjà en VRAM et on ne prefill QUE le delta !
+	p.mu.Lock()
+	reuseLen := 0
+	if len(p.kvTokens) > 0 && len(toks) > len(p.kvTokens) {
+		match := true
+		for i := range p.kvTokens {
+			if p.kvTokens[i] != toks[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			reuseLen = len(p.kvTokens)
+		}
+	}
+	if reuseLen == 0 {
+		p.bridge.KVClear()
+		p.kvTokens = nil
+	}
+	p.mu.Unlock()
+
+	// Prefill chunked 512 tokens uniquement sur la partie non encore en KV/GDN : toks[reuseLen : len-1]
 	const chunkSize = 512
-	prefillTokens := toks[:len(toks)-1]
+	prefillTokens := toks[reuseLen : len(toks)-1]
 	for off := 0; off < len(prefillTokens); off += chunkSize {
 		if err := ctx.Err(); err != nil {
 			return GenerateResult{}, err
@@ -424,10 +448,14 @@ func (p *Passeur) generateWithLlama(
 
 	for generated < maxTokens {
 		if err := ctx.Err(); err != nil {
+			// On invalide le suivi KV incrémental en cas d'interruption Stop en plein vol
+			p.mu.Lock()
+			p.kvTokens = nil
+			p.mu.Unlock()
 			return GenerateResult{}, err
 		}
 
-		// Speculative decoding exact ngram-mod (draft_n_max = 2) : vérifie jusqu'à 3 tokens en 1 seule passe DDR4
+		// Speculative decoding exact ngram-mod (draft_n_max = 2)
 		batchIn := []int32{curTok}
 		if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
 			batchIn = append(batchIn, draft...)
@@ -436,6 +464,9 @@ func (p *Passeur) generateWithLlama(
 
 		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature)
 		if err != nil {
+			p.mu.Lock()
+			p.kvTokens = nil
+			p.mu.Unlock()
 			return GenerateResult{}, err
 		}
 		if len(accepted) > 1 {
@@ -463,6 +494,9 @@ func (p *Passeur) generateWithLlama(
 			curTok = nextTok
 			if onToken != nil && piece != "" {
 				if err := onToken(piece); err != nil {
+					p.mu.Lock()
+					p.kvTokens = nil
+					p.mu.Unlock()
 					return GenerateResult{}, err
 				}
 			}
@@ -474,6 +508,11 @@ func (p *Passeur) generateWithLlama(
 			break
 		}
 	}
+
+	// Mémorise les tokens présents dans le KV/GDN pour réutilisation incrémentale au tour suivant
+	p.mu.Lock()
+	p.kvTokens = append([]int32(nil), history...)
+	p.mu.Unlock()
 
 	decodeDur := time.Since(decodeStart).Seconds()
 	tokPerS := 0.0

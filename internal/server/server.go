@@ -160,18 +160,35 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// La Balance : en mode MVP pur sans compaction si MVPMode && court, sinon pipeline BM25
 	var promptTokens []int32
 	var compactMs float64
+	var formattedPrompt string
 	if s.flags.MVPMode && len(msgs) <= 2 {
 		for _, m := range msgs {
 			promptTokens = append(promptTokens, s.tokenizer.Encode(m.Content)...)
 		}
+		formattedPrompt = formatChatML(msgs, req.EnableThinking)
 	} else {
 		comp := s.compactor.Compact(msgs, preset.Compactor)
 		promptTokens = comp.FlatTokens
 		compactMs = comp.DurationMs
+		if comp.ArchivedCount > 0 || comp.ReinjectedCount > 0 {
+			// La Balance a filtré/réinjecté des blocs : reconstruit le ChatML depuis les chunks retenus
+			compMsgs := make([]balance.Message, 0, len(comp.Chunks))
+			for _, ch := range comp.Chunks {
+				role := "user"
+				if ch.Flags&engine.ChunkFlagPinnedSystem != 0 {
+					role = "system"
+				} else if ch.Flags&engine.ChunkFlagReinjected != 0 {
+					role = "system"
+				}
+				compMsgs = append(compMsgs, balance.Message{Role: role, Content: ch.RawText})
+			}
+			formattedPrompt = formatChatML(compMsgs, req.EnableThinking)
+		} else {
+			formattedPrompt = formatChatML(msgs, req.EnableThinking)
+		}
 	}
 
 	lastUserText := msgs[len(msgs)-1].Content
-	formattedPrompt := formatChatML(msgs, req.EnableThinking)
 	s.telemetry.SetActive(true)
 	defer s.telemetry.SetActive(false)
 

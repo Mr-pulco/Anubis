@@ -161,6 +161,7 @@ typedef struct {
     HMODULE lib;
 #endif
     int active;
+    int spec_disabled;
     llama_model* model;
     llama_context* ctx;
     const llama_vocab* vocab;
@@ -340,7 +341,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_batch = 512;
     cparams.n_ubatch = 512;
     cparams.n_seq_max = 1;       /* -np 1 */
-    cparams.n_rs_seq = 0;        /* --ctx-checkpoints 0 */
+    cparams.n_rs_seq = 4;        /* snapshots Gated DeltaNet pour autoriser rollback KV/GDN (CoW & spéculatif) */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
     cparams.n_threads_batch = 12;/* --threads-batch 12 pour prefill rapide */
     cparams.flash_attn_type = 1; /* -fa on */
@@ -348,6 +349,11 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.type_v = 8;          /* -ctv q8_0 */
     cparams.offload_kqv = true;
     cparams.op_offload = true;
+    /* Le Passeur : cache GPU natif pour les experts MoE chauds dans la VRAM restante (~450 Mo sur 4 Go) */
+    if (n_gpu_layers < 0) {
+        cparams.moe_cache_size = 450ULL * 1024ULL * 1024ULL;
+        cparams.moe_cache_cpu_share = 0.0f;
+    }
 
     g_llama.ctx = g_llama.init_from_model(g_llama.model, cparams);
     if (!g_llama.ctx) {
@@ -510,7 +516,7 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
     if (!g_llama.active || !input_tokens || count == 0 || !out_tokens || !out_accepted) {
         return ANUBIS_ERR_NO_BACKEND;
     }
-    if (count == 1 || !g_llama.spec_batch_ready || !g_llama.memory_seq_rm || !g_llama.get_memory) {
+    if (count == 1 || g_llama.spec_disabled || !g_llama.spec_batch_ready || !g_llama.memory_seq_rm || !g_llama.get_memory) {
         int rc = anubis_llama_decode_step(input_tokens[0], temperature, &out_tokens[0]);
         *out_accepted = (rc == ANUBIS_OK) ? 1 : 0;
         return rc;
@@ -540,7 +546,6 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         if (anubis_llama_is_eos(tok)) {
             break;
         }
-        /* Vérifie si le token suivant du draft correspond exactement */
         if (i + 1 < count && tok != input_tokens[i + 1]) {
             break;
         }
@@ -548,8 +553,17 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
 
     if (accepted < count) {
         llama_memory_t mem = g_llama.get_memory(g_llama.ctx);
+        bool ok = false;
         if (mem) {
-            g_llama.memory_seq_rm(mem, 0, g_llama.n_past + (llama_pos)accepted, -1);
+            ok = g_llama.memory_seq_rm(mem, 0, g_llama.n_past + (llama_pos)accepted, -1);
+        }
+        if (!ok) {
+            /* Modèle récurrent sans rollback possible à cette position : avance n_past de count
+               et désactive le spéculatif pour ne jamais corrompre M-RoPE */
+            g_llama.n_past += (llama_pos)count;
+            g_llama.spec_disabled = 1;
+            *out_accepted = accepted;
+            return ANUBIS_OK;
         }
     }
     g_llama.n_past += (llama_pos)accepted;
