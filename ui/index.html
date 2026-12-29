@@ -146,13 +146,17 @@
       font-family: var(--mono); font-size: 11px; color: var(--text-soft);
       background: var(--bg-card); border: 1px solid var(--border);
       padding: 2px 8px; border-radius: 999px;
+      min-width: 96px; text-align: center; display: inline-block;
     }
 
-    .telemetry { display: flex; align-items: center; gap: 18px; font-family: var(--mono); font-size: 12px; }
+    .telemetry { display: flex; align-items: center; gap: 16px; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
     .stat { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
     .stat .k { font-size: 10px; color: var(--text-muted); letter-spacing: .6px; text-transform: uppercase; }
-    .stat .v { color: var(--text); font-weight: 600; }
-    .stat.primary .v { color: var(--accent); font-size: 13px; }
+    .stat .v { color: var(--text); font-weight: 600; display: inline-block; text-align: right; }
+    .stat.primary .v { color: var(--accent); font-size: 13px; min-width: 82px; }
+    #m_ttft { min-width: 66px; }
+    #m_vram { min-width: 84px; }
+    #m_temp_gpu, #m_temp_cpu { min-width: 36px; }
     .temp-cool { color: var(--t-cool, #4ade80) !important; }
     .temp-warm { color: var(--t-warm, #facc15) !important; }
     .temp-hot  { color: var(--t-hot, #fb923c) !important; }

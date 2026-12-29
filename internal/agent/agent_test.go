@@ -31,10 +31,17 @@ func TestAgentToolsAndExtraction(t *testing.T) {
 		t.Fatalf("read_file inattendu: %s", readRes)
 	}
 
-	// Sécurité hors workspace
+	// Format natif Qwen4 (<function=...><parameter=...>)
+	qwenTxt := "<function=list_dir>\n<parameter=path>\n" + dir + "\n</parameter>\n</function>"
+	qCalls := ExtractToolCalls(qwenTxt)
+	if len(qCalls) != 1 || qCalls[0].Name != "list_dir" || qCalls[0].Arguments["path"] != dir {
+		t.Fatalf("ExtractToolCalls Qwen4 échoué: %+v", qCalls)
+	}
+
+	// Sécurité écriture hors workspace
 	escRes := r.Execute(context.Background(), ToolCall{
-		Name:      "read_file",
-		Arguments: map[string]any{"path": "../secret.txt"},
+		Name:      "write_file",
+		Arguments: map[string]any{"path": "../secret.txt", "content": "x"},
 	}, nil)
 	if !strings.Contains(escRes, "refusé") {
 		t.Fatalf("traversée de répertoire non bloquée: %s", escRes)

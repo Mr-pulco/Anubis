@@ -90,22 +90,57 @@ func (r *Runner) SystemInstructions(allowedTools []string) string {
 	return b.String()
 }
 
-var toolCallRe = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
+var (
+	toolCallRe  = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
+	qwenFuncRe  = regexp.MustCompile(`(?s)<function=([A-Za-z0-9_]+)>\s*(.*?)\s*</function>`)
+	qwenParamRe = regexp.MustCompile(`(?s)<parameter=([A-Za-z0-9_]+)>\s*(.*?)\s*</parameter>`)
+)
 
-// ExtractToolCalls extrait tous les appels <tool_call>{...}</tool_call> d'une réponse du modèle.
+// ExtractToolCalls extrait les appels JSON (<tool_call>{...}</tool_call>)
+// ET le format natif Qwen4 (<function=name><parameter=k>v</parameter></function>).
 func ExtractToolCalls(text string) []ToolCall {
-	matches := toolCallRe.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	calls := make([]ToolCall, 0, len(matches))
-	for _, m := range matches {
+	var calls []ToolCall
+	for _, m := range toolCallRe.FindAllStringSubmatch(text, -1) {
 		var tc ToolCall
 		if err := json.Unmarshal([]byte(m[1]), &tc); err == nil && tc.Name != "" {
 			calls = append(calls, tc)
 		}
 	}
+	if len(calls) > 0 {
+		return calls
+	}
+	for _, fm := range qwenFuncRe.FindAllStringSubmatch(text, -1) {
+		args := make(map[string]any)
+		for _, pm := range qwenParamRe.FindAllStringSubmatch(fm[2], -1) {
+			args[strings.TrimSpace(pm[1])] = strings.TrimSpace(pm[2])
+		}
+		calls = append(calls, ToolCall{
+			Name:      strings.TrimSpace(fm[1]),
+			Arguments: args,
+		})
+	}
 	return calls
+}
+
+func (r *Runner) resolveReadPath(rel string) (string, error) {
+	if rel == "" {
+		rel = "."
+	}
+	var target string
+	if filepath.IsAbs(rel) {
+		target = filepath.Clean(rel)
+	} else {
+		target = filepath.Clean(filepath.Join(r.cfg.WorkDir, rel))
+	}
+	if relCheck, err := filepath.Rel(r.cfg.WorkDir, target); err == nil && !strings.HasPrefix(relCheck, "..") {
+		return target, nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if relHome, hErr := filepath.Rel(home, target); hErr == nil && !strings.HasPrefix(relHome, "..") {
+			return target, nil
+		}
+	}
+	return "", fmt.Errorf("accès lecture refusé (%s)", rel)
 }
 
 func (r *Runner) resolveSafePath(rel string) (string, error) {
@@ -161,7 +196,7 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 
 	switch name {
 	case "list_dir":
-		p, err := r.resolveSafePath(argStr(tc.Arguments, "path"))
+		p, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}
@@ -184,7 +219,7 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 		return strings.Join(out, "\n")
 
 	case "read_file":
-		p, err := r.resolveSafePath(argStr(tc.Arguments, "path"))
+		p, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}
@@ -233,7 +268,7 @@ func (r *Runner) Execute(ctx context.Context, tc ToolCall, allowedTools []string
 		if pat == "" {
 			return "Erreur: pattern vide"
 		}
-		root, err := r.resolveSafePath(argStr(tc.Arguments, "path"))
+		root, err := r.resolveReadPath(argStr(tc.Arguments, "path"))
 		if err != nil {
 			return "Erreur: " + err.Error()
 		}

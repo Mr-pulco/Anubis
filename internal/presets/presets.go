@@ -210,9 +210,19 @@ func DefaultPresets() []engine.CalibrationPreset {
 func (m *Manager) List() []engine.CalibrationPreset {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	order := []string{"code_go", "cyber_audit", "deep_reason", "silent_draft"}
 	out := make([]engine.CalibrationPreset, 0, len(m.presets))
-	for _, p := range m.presets {
-		out = append(out, p)
+	seen := make(map[string]bool, len(m.presets))
+	for _, id := range order {
+		if p, ok := m.presets[id]; ok {
+			out = append(out, p)
+			seen[id] = true
+		}
+	}
+	for id, p := range m.presets {
+		if !seen[id] {
+			out = append(out, p)
+		}
 	}
 	return out
 }
