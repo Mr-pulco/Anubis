@@ -392,13 +392,13 @@ func (p *Passeur) EnforceThermalPolicy(gpuTempC, cpuTempC float64) bool {
 		p.thermalThrottled.Store(true)
 		nom := p.nominalThreads.Load()
 		coolThreads := uint32(4)
-		if nom > 0 && nom < coolThreads {
-			coolThreads = nom
+		if nom > 0 && nom <= coolThreads {
+			return true // Déjà à <= 4 threads (ex. silent_draft), inutile de re-throttler
 		}
 		p.activeThreads.Store(coolThreads)
 		if p.bridge != nil && p.UsingLlamaBackend() {
 			p.onCUDAThread(func() {
-				p.bridge.SetThreads(coolThreads, 6)
+				p.bridge.SetThreads(coolThreads, 8)
 			})
 		}
 		log.Printf("[Thermal] Seuil critique (GPU=%.0f°C, CPU=%.0f°C) -> throttling auto (%d -> %d threads)",
@@ -719,13 +719,11 @@ func (p *Passeur) generateWithLlamaOnThread(
 			return GenerateResult{}, err
 		}
 
-		// Speculative decoding optimal MTP + ngram-mod (n_max=2, désactive ngram sous throttle thermique)
+		// Speculative decoding optimal MTP + ngram-mod (n_max=2)
 		batchIn := []int32{curTok}
-		if !p.thermalThrottled.Load() {
-			if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
-				batchIn = append(batchIn, draft...)
-				p.specProposed.Add(uint64(len(draft)))
-			}
+		if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
+			batchIn = append(batchIn, draft...)
+			p.specProposed.Add(uint64(len(draft)))
 		}
 
 		accepted, err := p.bridge.DecodeSpeculative(batchIn, preset.Sampling.Temperature, preset.Sampling.TopP, preset.Sampling.RepeatPenalty)

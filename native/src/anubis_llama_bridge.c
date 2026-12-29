@@ -659,16 +659,16 @@ static void record_recent_token(llama_token tok) {
 }
 
 static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, float top_p, float repeat_penalty) {
-    /* Repeat penalty + Presence penalty (0.5) sur les 128 derniers tokens générés */
-    if (repeat_penalty <= 0.0f) repeat_penalty = 1.0f;
+    /* Applique soit repeat_penalty du preset, soit presence_penalty=0.35 (jamais les deux en double) */
     for (int r = 0; r < g_llama.recent_gen_len; ++r) {
         llama_token rt = g_llama.recent_gen[r];
         if (rt >= 0 && rt < n) {
             if (repeat_penalty > 1.0f) {
                 if (logits[rt] > 0.0f) logits[rt] /= repeat_penalty;
                 else logits[rt] *= repeat_penalty;
+            } else {
+                logits[rt] -= 0.35f;
             }
-            logits[rt] -= 0.5f;
         }
     }
 
