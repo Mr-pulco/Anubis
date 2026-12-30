@@ -935,23 +935,26 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	}
 	voicePreset.Thinking.ThinkingBudgetTokens = 0
 	voicePreset.Thinking.MaxOutputTokens = 110
-	voicePreset.Sampling.Temperature = 0.72
+	voicePreset.Sampling.Temperature = 0.78
 	voicePreset.Sampling.TopP = 0.90
 
 	recent := s.companion.RecentComments()
 	avoidStr := ""
 	if reason == "rebond" && len(recent) > 0 {
-		avoidStr = "\nTu viens juste de dire : \"" + recent[len(recent)-1] + "\". Enchaîne naturellement avec une suite ou une remarque courte et drôle."
+		avoidStr = "\nTu viens juste de dire : \"" + recent[len(recent)-1] + "\". Enchaîne naturellement avec une suite courte sans répéter l'idée."
 	} else if len(recent) > 0 {
 		avoidStr = "\nNe répète pas ces remarques déjà dites : " + strings.Join(recent, " | ")
 	}
 
 	angles := []string{
-		"Taquine gentiment l'utilisateur sur ce qu'il fait dans sa fenêtre actuelle.",
-		"Donne un petit conseil rapide ou une idée pratique sans être scolaire.",
-		"Fais une remarque complice ou décalée sur l'heure qu'il est ou son rythme.",
-		"Pose une petite question sarcastique ou drôle comme un pote à côté.",
-		"Réagis avec humour à son activité actuelle en changeant de sujet.",
+		"Fais une simple observation posée ou amusée sur sa fenêtre actuelle, en une affirmation sans question.",
+		"Donne un petit conseil pratique ou une astuce directe et utile, sur un ton calme et sérieux, sans blague ni question.",
+		"Fais une remarque complice et détendue sur l'heure qu'il est ou le rythme de la session, sans poser de question.",
+		"Lance une courte boutade ou un trait d'esprit léger en une phrase affirmative.",
+		"Montre-toi curieux et pose une vraie question courte et naturelle sur ce qu'il fait.",
+		"Fais un commentaire sobre, chaleureux et encourageant sur ce qu'il est en train de faire, sans sarcasme ni question.",
+		"Partage une pensée brève ou un constat un peu décalé lié à son activité, sans poser de question.",
+		"Réagis brièvement avec un humour pince-sans-rire, en une affirmation nette.",
 	}
 	angle := angles[int(time.Now().UnixNano()/1000)%len(angles)]
 
@@ -961,9 +964,9 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userObs := fmt.Sprintf(
-		"Contexte : %s.%s\nConsigne : %s\n"+
+		"Contexte : %s.%s\nStyle attendu pour cette intervention : %s\n"+
 			"Fais un seul commentaire spontané (1 à 2 phrases très courtes, max 24 mots), familier et naturel. "+
-			"NE PARLE JAMAIS de température, processeur, carte graphique ou PowerShell (sauf alerte critique). Français pur, sans guillemets.",
+			"Ne finis PAS par une question sauf si le style demandé le précise. NE PARLE PAS de température, processeur, carte graphique ou PowerShell (sauf alerte critique). Français pur, sans guillemets.",
 		ctxInfo, avoidStr, angle,
 	)
 	msgs := []balance.Message{
