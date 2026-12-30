@@ -224,6 +224,62 @@ $script:soulsFed   = 0
 $script:lastComplainAt = [DateTime]::MinValue
 $script:eatingSoul = $false
 
+$script:cfgFile = Join-Path $env:TEMP "anubis_widget_cfg.json"
+$script:cfg = @{
+    staticMode     = $false
+    walkSpeed      = 5.5
+    roamInterval   = 14
+    commentDelay   = 17
+    bubbleDuration = 9
+    bubbleWidth    = 280
+    widgetScale    = 1.0
+    opacity        = 1.0
+    topmost        = $true
+    voiceOn        = $true
+    companionOn    = $true
+    complainOn     = $true
+    blinkOn        = $true
+    idleAnimOn     = $true
+}
+
+function Save-WidgetConfig {
+    try {
+        $script:cfg | ConvertTo-Json -Compress | Set-Content -Path $script:cfgFile -Encoding UTF8
+    } catch {}
+}
+
+function Apply-WidgetConfig {
+    $win.Topmost = [bool]$script:cfg.topmost
+    $op = [Math]::Min(1.0, [Math]::Max(0.35, [double]$script:cfg.opacity))
+    $win.Opacity = $op
+    $bw = [Math]::Min(440.0, [Math]::Max(200.0, [double]$script:cfg.bubbleWidth))
+    $bubble.MaxWidth = $bw
+    $sc = [Math]::Min(1.8, [Math]::Max(0.6, [double]$script:cfg.widgetScale))
+    $spriteHost.LayoutTransform = New-Object System.Windows.Media.ScaleTransform($sc, $sc)
+    $script:voiceOn = [bool]$script:cfg.voiceOn
+    $script:companionOn = [bool]$script:cfg.companionOn
+    if ($script:cfg.staticMode) {
+        $script:targetLeft = $null
+        $script:targetTop  = $null
+    }
+}
+
+function Load-WidgetConfig {
+    if (Test-Path $script:cfgFile) {
+        try {
+            $d = Get-Content -Path $script:cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($d) {
+                foreach ($k in @($script:cfg.Keys)) {
+                    if ($null -ne $d.$k) { $script:cfg[$k] = $d.$k }
+                }
+            }
+        } catch {}
+    }
+    Apply-WidgetConfig
+}
+
+Load-WidgetConfig
+
 $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, 4)
 $pool.Open()
 
@@ -353,7 +409,7 @@ return $raw
                 $data = ([string]$res[0]) | ConvertFrom-Json
                 if ($data.speak -and $data.text) {
                     $txt = [string]$data.text
-                    Show-Bubble $txt 9
+                    Show-Bubble $txt ([int]$script:cfg.bubbleDuration)
                     Play-AnubisVoice $txt
                 } elseif ($force) {
                     Show-Bubble "Je veille sur ton ecran." 4
@@ -426,6 +482,7 @@ $promptIn.Add_KeyDown({
 })
 
 function Invoke-Complain([string]$kind) {
+    if (-not $script:cfg.complainOn) { return }
     $now = [DateTime]::UtcNow
     if (($now - $script:lastComplainAt).TotalSeconds -lt 4.5) { return }
     $script:lastComplainAt = $now
@@ -796,6 +853,192 @@ $mExclClear.Add_Click({
 $ctx.Add_Opened({
     $mExclClear.IsEnabled = ($script:exclZone -ne $null)
 })
+function Open-WidgetSettings {
+    $sx = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Parametres Anubis Widget"
+        Width="390" Height="560"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Topmost="True"
+        Background="#FF12151E" Foreground="#FFF1F5F9"
+        FontFamily="Segoe UI">
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <TextBlock Grid.Row="0" Text="Parametres du Widget Anubis" FontSize="15" FontWeight="Bold"
+               Foreground="#FFD4A843" Margin="0,0,0,10"/>
+
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+      <StackPanel>
+        <TextBlock Text="DEPLACEMENT &amp; COMPORTEMENT" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,4,0,6"/>
+        <CheckBox x:Name="ChkStatic" Content="Mode statique (ne se deplace pas tout seul)" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <CheckBox x:Name="ChkTopmost" Content="Toujours au premier plan" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <CheckBox x:Name="ChkComplain" Content="Reagir si secoue ou deplace trop vite" Foreground="#FFF1F5F9" Margin="0,3"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Vitesse de marche" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValWalk" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlWalk" Minimum="2" Maximum="14" SmallChange="0.5" LargeChange="1" TickFrequency="0.5" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Delai entre patrouilles (s)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValRoam" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlRoam" Minimum="5" Maximum="45" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"/>
+
+        <TextBlock Text="APPARENCE" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,14,0,6"/>
+        <DockPanel Margin="0,4,0,2">
+          <TextBlock Text="Taille du widget" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValScale" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlScale" Minimum="0.6" Maximum="1.8" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Opacite" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValOpacity" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlOpacity" Minimum="0.35" Maximum="1.0" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Largeur max des bulles (px)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValBubbleW" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlBubbleW" Minimum="200" Maximum="440" SmallChange="10" LargeChange="20" TickFrequency="10" IsSnapToTickEnabled="True"/>
+
+        <CheckBox x:Name="ChkIdle" Content="Animation au repos (respiration)" Foreground="#FFF1F5F9" Margin="0,6,0,3"/>
+        <CheckBox x:Name="ChkBlink" Content="Clignement des yeux" Foreground="#FFF1F5F9" Margin="0,3"/>
+
+        <TextBlock Text="COMMENTAIRES &amp; VOIX" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,14,0,6"/>
+        <CheckBox x:Name="ChkCompanion" Content="Commentaires autonomes actifs" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <CheckBox x:Name="ChkVoice" Content="Voix activee" Foreground="#FFF1F5F9" Margin="0,3"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Delai entre commentaires (s)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValComment" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlComment" Minimum="8" Maximum="120" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Duree des bulles spontanees (s)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValBubbleDur" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlBubbleDur" Minimum="3" Maximum="25" SmallChange="1" LargeChange="2" TickFrequency="1" IsSnapToTickEnabled="True"/>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Grid Grid.Row="2" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Button x:Name="BtnReset" Grid.Column="0" Content="Reinitialiser" Padding="10,6" Background="#FF1E293B" Foreground="#FFE2E8F0" BorderThickness="0" Cursor="Hand"/>
+      <Button x:Name="BtnCancel" Grid.Column="2" Content="Annuler" Padding="12,6" Margin="0,0,8,0" Background="#FF1E293B" Foreground="#FFE2E8F0" BorderThickness="0" Cursor="Hand"/>
+      <Button x:Name="BtnSave" Grid.Column="3" Content="Enregistrer" Padding="14,6" Background="#FFD4A843" Foreground="#FF0F172A" FontWeight="Bold" BorderThickness="0" Cursor="Hand"/>
+    </Grid>
+  </Grid>
+</Window>
+"@
+    $sr = New-Object System.Xml.XmlNodeReader ([xml]$sx)
+    $sw = [Windows.Markup.XamlReader]::Load($sr)
+
+    $chkStatic    = $sw.FindName("ChkStatic")
+    $chkTopmost   = $sw.FindName("ChkTopmost")
+    $chkComplain  = $sw.FindName("ChkComplain")
+    $chkIdle      = $sw.FindName("ChkIdle")
+    $chkBlink     = $sw.FindName("ChkBlink")
+    $chkCompanion = $sw.FindName("ChkCompanion")
+    $chkVoice     = $sw.FindName("ChkVoice")
+
+    $slWalk      = $sw.FindName("SlWalk");      $valWalk      = $sw.FindName("ValWalk")
+    $slRoam      = $sw.FindName("SlRoam");      $valRoam      = $sw.FindName("ValRoam")
+    $slScale     = $sw.FindName("SlScale");     $valScale     = $sw.FindName("ValScale")
+    $slOpacity   = $sw.FindName("SlOpacity");   $valOpacity   = $sw.FindName("ValOpacity")
+    $slBubbleW   = $sw.FindName("SlBubbleW");   $valBubbleW   = $sw.FindName("ValBubbleW")
+    $slComment   = $sw.FindName("SlComment");   $valComment   = $sw.FindName("ValComment")
+    $slBubbleDur = $sw.FindName("SlBubbleDur"); $valBubbleDur = $sw.FindName("ValBubbleDur")
+
+    $slWalk.Tag      = @{ Txt = $valWalk;      Fmt = "{0:0.0} px" }
+    $slRoam.Tag      = @{ Txt = $valRoam;      Fmt = "{0:0} s" }
+    $slScale.Tag     = @{ Txt = $valScale;     Fmt = "{0:0}%" ; Mul = 100 }
+    $slOpacity.Tag   = @{ Txt = $valOpacity;   Fmt = "{0:0}%" ; Mul = 100 }
+    $slBubbleW.Tag   = @{ Txt = $valBubbleW;   Fmt = "{0:0} px" }
+    $slComment.Tag   = @{ Txt = $valComment;   Fmt = "{0:0} s" }
+    $slBubbleDur.Tag = @{ Txt = $valBubbleDur; Fmt = "{0:0} s" }
+
+    foreach ($sl in @($slWalk, $slRoam, $slScale, $slOpacity, $slBubbleW, $slComment, $slBubbleDur)) {
+        $sl.Add_ValueChanged({
+            param($sender, $e)
+            $info = $sender.Tag
+            $v = [double]$sender.Value
+            if ($info.Mul) { $v = $v * [double]$info.Mul }
+            $info.Txt.Text = [string]::Format($info.Fmt, $v)
+        })
+    }
+
+    $fillUI = {
+        param($c)
+        $chkStatic.IsChecked    = [bool]$c.staticMode
+        $chkTopmost.IsChecked   = [bool]$c.topmost
+        $chkComplain.IsChecked  = [bool]$c.complainOn
+        $chkIdle.IsChecked      = [bool]$c.idleAnimOn
+        $chkBlink.IsChecked     = [bool]$c.blinkOn
+        $chkCompanion.IsChecked = [bool]$c.companionOn
+        $chkVoice.IsChecked     = [bool]$c.voiceOn
+        $slWalk.Value           = [double]$c.walkSpeed
+        $slRoam.Value           = [double]$c.roamInterval
+        $slScale.Value          = [double]$c.widgetScale
+        $slOpacity.Value        = [double]$c.opacity
+        $slBubbleW.Value        = [double]$c.bubbleWidth
+        $slComment.Value        = [double]$c.commentDelay
+        $slBubbleDur.Value      = [double]$c.bubbleDuration
+    }
+    & $fillUI $script:cfg
+
+    $sw.FindName("BtnReset").Add_Click({
+        $def = @{
+            staticMode = $false; walkSpeed = 5.5; roamInterval = 14; commentDelay = 17
+            bubbleDuration = 9; bubbleWidth = 280; widgetScale = 1.0; opacity = 1.0
+            topmost = $true; voiceOn = $true; companionOn = $true; complainOn = $true
+            blinkOn = $true; idleAnimOn = $true
+        }
+        & $fillUI $def
+    })
+    $sw.FindName("BtnCancel").Add_Click({ $sw.Close() })
+    $sw.FindName("BtnSave").Add_Click({
+        $script:cfg.staticMode     = [bool]$chkStatic.IsChecked
+        $script:cfg.topmost        = [bool]$chkTopmost.IsChecked
+        $script:cfg.complainOn     = [bool]$chkComplain.IsChecked
+        $script:cfg.idleAnimOn     = [bool]$chkIdle.IsChecked
+        $script:cfg.blinkOn        = [bool]$chkBlink.IsChecked
+        $script:cfg.companionOn    = [bool]$chkCompanion.IsChecked
+        $script:cfg.voiceOn        = [bool]$chkVoice.IsChecked
+        $script:cfg.walkSpeed      = [Math]::Round([double]$slWalk.Value, 1)
+        $script:cfg.roamInterval   = [int]$slRoam.Value
+        $script:cfg.widgetScale    = [Math]::Round([double]$slScale.Value, 2)
+        $script:cfg.opacity        = [Math]::Round([double]$slOpacity.Value, 2)
+        $script:cfg.bubbleWidth    = [int]$slBubbleW.Value
+        $script:cfg.commentDelay   = [int]$slComment.Value
+        $script:cfg.bubbleDuration = [int]$slBubbleDur.Value
+        Apply-WidgetConfig
+        Save-WidgetConfig
+        $sw.Close()
+        Show-Bubble "Parametres enregistres." 3
+    })
+
+    $sw.ShowDialog() | Out-Null
+}
+
+$mSettings = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Parametres du widget..." }
+$mSettings.Add_Click({ Open-WidgetSettings })
 $mQuit = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Fermer le widget" }
 $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mFeed)
@@ -808,6 +1051,7 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mExclSet)
 [void]$ctx.Items.Add($mExclClear)
 [void]$ctx.Items.Add((New-Object System.Windows.Controls.Separator))
+[void]$ctx.Items.Add($mSettings)
 [void]$ctx.Items.Add($mQuit)
 $spriteHost.ContextMenu = $ctx
 
@@ -833,7 +1077,7 @@ $animTimer.Add_Tick({
             $script:targetTop  = $null
             $isWalking = $false
         } else {
-            $step = 5.5
+            $step = [Math]::Max(1.0, [double]$script:cfg.walkSpeed)
             $nextL = $win.Left + ($dx / $dist) * $step
             $nextT = $win.Top  + ($dy / $dist) * $step
             if (Test-InExclusionZone $nextL $nextT) {
@@ -867,16 +1111,24 @@ $animTimer.Add_Tick({
             $armBackRot.Angle  = 6.0 + [Math]::Cos($t * 0.5) * 6.0
             $spriteBounce.Y    = -[Math]::Abs([Math]::Sin($t * 0.4)) * 2.5
         } else {
-            $jawOffset.Y       = 0
-            $idle = [Math]::Sin($script:animPhase * 0.55)
-            $headRot.Angle     = $idle * 2.0
-            $headBob.Y         = $idle * 1.2
-            $armFrontRot.Angle = $idle * 4.0
-            $armBackRot.Angle  = -$idle * 4.0
-            $spriteBounce.Y    = $idle * 1.5
+            $jawOffset.Y = 0
+            if ($script:cfg.idleAnimOn) {
+                $idle = [Math]::Sin($script:animPhase * 0.55)
+                $headRot.Angle     = $idle * 2.0
+                $headBob.Y         = $idle * 1.2
+                $armFrontRot.Angle = $idle * 4.0
+                $armBackRot.Angle  = -$idle * 4.0
+                $spriteBounce.Y    = $idle * 1.5
+            } else {
+                $headRot.Angle     = 0
+                $headBob.Y         = 0
+                $armFrontRot.Angle = 0
+                $armBackRot.Angle  = 0
+                $spriteBounce.Y    = 0
+            }
         }
     }
-    if ($script:rng.Next(0, 35) -eq 1) {
+    if ($script:cfg.blinkOn -and $script:rng.Next(0, 35) -eq 1) {
         $eye.Height = 1.5
     } elseif ($eye.Height -lt 4.6) {
         $eye.Height = 4.6
@@ -930,11 +1182,19 @@ $http.Dispose()
 })
 $approvalTimer.Start()
 
-# Patrouille autonome sur le bureau toutes les 9-20 secondes
+# Patrouille autonome sur le bureau
 $roamTimer = New-Object System.Windows.Threading.DispatcherTimer
 $roamTimer.Interval = [TimeSpan]::FromSeconds(8)
 $roamTimer.Add_Tick({
-    $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(9, 20))
+    $baseRoam = [Math]::Max(5, [int]$script:cfg.roamInterval)
+    $minR = [Math]::Max(4, [int]($baseRoam * 0.7))
+    $maxR = [Math]::Max($minR + 2, [int]($baseRoam * 1.35))
+    $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next($minR, $maxR))
+    if ($script:cfg.staticMode) {
+        $script:targetLeft = $null
+        $script:targetTop  = $null
+        return
+    }
     if ($script:dragging -or $promptBox.Visibility -eq [System.Windows.Visibility]::Visible) { return }
     $wa = [System.Windows.SystemParameters]::WorkArea
     $maxX = [Math]::Max($wa.Left + 20, $wa.Right - 220)
@@ -967,7 +1227,10 @@ $firstTimer.Start()
 $loopTimer = New-Object System.Windows.Threading.DispatcherTimer
 $loopTimer.Interval = [TimeSpan]::FromSeconds(12)
 $loopTimer.Add_Tick({
-    $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(12, 22))
+    $baseC = [Math]::Max(8, [int]$script:cfg.commentDelay)
+    $minC = [Math]::Max(6, [int]($baseC * 0.75))
+    $maxC = [Math]::Max($minC + 2, [int]($baseC * 1.25))
+    $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next($minC, $maxC))
     Invoke-CompanionTick $false
 })
 $loopTimer.Start()
