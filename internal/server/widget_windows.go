@@ -30,7 +30,11 @@ func (w *widgetProc) Launch(baseURL string) error {
 	}
 
 	scriptPath := filepath.Join(os.TempDir(), "anubis_widget.ps1")
-	if err := os.WriteFile(scriptPath, ui.WidgetPS1, 0600); err != nil {
+	data := ui.WidgetPS1
+	if len(data) < 3 || data[0] != 0xEF || data[1] != 0xBB || data[2] != 0xBF {
+		data = append([]byte{0xEF, 0xBB, 0xBF}, data...)
+	}
+	if err := os.WriteFile(scriptPath, data, 0600); err != nil {
 		return err
 	}
 
