@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$BaseUrl = "http://127.0.0.1:8080"
 )
 
@@ -169,6 +169,16 @@ $xaml = @"
           <Rectangle Canvas.Left="66.7" Canvas.Top="75.9" Width="6.9" Height="4.6" Fill="#FFEAB308"/>
         </Canvas>
 
+        <!-- Orbe d'ame (pour nourrir Anubis) -->
+        <Canvas x:Name="SoulOrb" Visibility="Collapsed">
+          <Canvas.RenderTransform>
+            <TranslateTransform x:Name="SoulPos" X="100" Y="42"/>
+          </Canvas.RenderTransform>
+          <Rectangle Canvas.Left="0" Canvas.Top="0" Width="10" Height="10" Fill="#5538BDF8" RadiusX="5" RadiusY="5"/>
+          <Rectangle Canvas.Left="2" Canvas.Top="2" Width="6" Height="6" Fill="#FF7DD3FC" RadiusX="3" RadiusY="3"/>
+          <Rectangle Canvas.Left="3.5" Canvas.Top="3.5" Width="3" Height="3" Fill="#FFFFFFFF" RadiusX="1.5" RadiusY="1.5"/>
+        </Canvas>
+
       </Canvas>
     </Grid>
   </StackPanel>
@@ -194,6 +204,8 @@ $headRot      = $win.FindName("HeadRot")
 $headBob      = $win.FindName("HeadBob")
 $jawOffset    = $win.FindName("JawOffset")
 $eye          = $win.FindName("AnubisEye")
+$soulOrb      = $win.FindName("SoulOrb")
+$soulPos      = $win.FindName("SoulPos")
 
 $workArea = [System.Windows.SystemParameters]::WorkArea
 $win.Left = $workArea.Right - 220
@@ -208,6 +220,9 @@ $script:rng = New-Object System.Random
 $script:animPhase = 0.0
 $script:targetLeft = $null
 $script:targetTop  = $null
+$script:soulsFed   = 0
+$script:lastComplainAt = [DateTime]::MinValue
+$script:eatingSoul = $false
 
 $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, 4)
 $pool.Open()
@@ -394,15 +409,133 @@ $promptIn.Add_KeyDown({
     }
 })
 
-# Drag fluide vs clic simple
+function Invoke-Complain([string]$kind) {
+    $now = [DateTime]::UtcNow
+    if (($now - $script:lastComplainAt).TotalSeconds -lt 4.5) { return }
+    $script:lastComplainAt = $now
+    if ($kind -eq "shake") {
+        Set-EyeColor "#F87171"
+        $msgs = @(
+            "Arrête de me secouer ! Mes vases canopes vont tomber !",
+            "Hé ! Je ne suis pas un shaker !",
+            "Tu veux finir sur la balance des âmes ou quoi ?!"
+        )
+    } else {
+        Set-EyeColor "#FB923C"
+        $msgs = @(
+            "Doucement ! Tu me prends pour un projectile ?",
+            "Ralentis un peu, mortel ! Je vais perdre mes bandelettes !",
+            "Hé, pas si vite ! Tu veux me donner le tournis ?"
+        )
+    }
+    $m = $msgs[$script:rng.Next(0, $msgs.Count)]
+    Show-Bubble $m 5
+    Play-AnubisVoice $m
+}
+
+function Feed-Soul() {
+    if ($script:eatingSoul) { return }
+    $script:eatingSoul = $true
+    $script:soulsFed++
+    $soulPos.X = 104.0
+    $soulPos.Y = 38.0
+    $soulOrb.Visibility = [System.Windows.Visibility]::Visible
+    Set-EyeColor "#38BDF8"
+    $jawOffset.Y = 5.0
+    $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $stepTimer.Interval = [TimeSpan]::FromMilliseconds(35)
+    $stepTimer.Tag = 0
+    $stepTimer.Add_Tick({
+        param($sender, $e)
+        $n = [int]$sender.Tag + 1
+        $sender.Tag = $n
+        $p = $n / 12.0
+        $soulPos.X = 104.0 - ($p * 32.0)
+        $soulPos.Y = 38.0 + [Math]::Sin($p * 3.14) * -8.0
+        if ($n -ge 12) {
+            $sender.Stop()
+            $soulOrb.Visibility = [System.Windows.Visibility]::Collapsed
+            $jawOffset.Y = 0.0
+            $script:eatingSoul = $false
+            Set-EyeColor "#FBBF24"
+            $lines = @(
+                "Miam ! Une âme bien fraîche. Un peu salée mais ça passe.",
+                "Encore une âme ! Elle pesait moins lourd qu'une plume.",
+                "Délicieux... celle-là avait sûrement des dettes.",
+                "Âme numéro $($script:soulsFed) digérée. Tu m'en donnes une autre ?"
+            )
+            $msg = $lines[$script:rng.Next(0, $lines.Count)]
+            Show-Bubble $msg 6
+            Play-AnubisVoice $msg
+        }
+    })
+    $stepTimer.Start()
+}
+
+# Surveillance secousse & vitesse excessive pendant DragMove
+$script:dragPrevL = 0.0
+$script:dragPrevT = 0.0
+$script:dragPrevAt = [DateTime]::UtcNow
+$script:shakeFlips = 0
+$script:lastDxSign = 0
+$script:shakeResetAt = [DateTime]::UtcNow
+
+$dragWatchTimer = New-Object System.Windows.Threading.DispatcherTimer
+$dragWatchTimer.Interval = [TimeSpan]::FromMilliseconds(40)
+$dragWatchTimer.Add_Tick({
+    if (-not $script:dragging) { return }
+    $now = [DateTime]::UtcNow
+    $dt = ($now - $script:dragPrevAt).TotalSeconds
+    if ($dt -le 0.005) { return }
+    $dx = $win.Left - $script:dragPrevL
+    $dy = $win.Top  - $script:dragPrevT
+    $dist = [Math]::Sqrt($dx*$dx + $dy*$dy)
+    $speed = $dist / $dt
+
+    if ([Math]::Abs($dx) -gt 10) {
+        $sign = if ($dx -gt 0) { 1 } else { -1 }
+        if ($script:lastDxSign -ne 0 -and $sign -ne $script:lastDxSign) {
+            if (($now - $script:shakeResetAt).TotalMilliseconds -gt 850) {
+                $script:shakeFlips = 0
+            }
+            $script:shakeFlips++
+            $script:shakeResetAt = $now
+            if ($script:shakeFlips -ge 3) {
+                $script:shakeFlips = 0
+                Invoke-Complain "shake"
+            }
+        }
+        $script:lastDxSign = $sign
+    }
+    if ($speed -gt 1450 -and $dist -gt 35) {
+        Invoke-Complain "fast"
+    }
+
+    $script:dragPrevL = $win.Left
+    $script:dragPrevT = $win.Top
+    $script:dragPrevAt = $now
+})
+
+# Drag fluide vs clic simple / double-clic (nourrir)
 $spriteHost.Add_MouseLeftButtonDown({
     param($s, $e)
+    if ($e.ClickCount -eq 2) {
+        Feed-Soul
+        return
+    }
     $script:dragging = $true
     $script:targetLeft = $null
     $script:targetTop  = $null
+    $script:shakeFlips = 0
+    $script:lastDxSign = 0
+    $script:dragPrevL = $win.Left
+    $script:dragPrevT = $win.Top
+    $script:dragPrevAt = [DateTime]::UtcNow
     $oldL = $win.Left
     $oldT = $win.Top
+    $dragWatchTimer.Start()
     try { $win.DragMove() } catch {}
+    $dragWatchTimer.Stop()
     $script:dragging = $false
     if ([Math]::Abs($win.Left - $oldL) -lt 4 -and [Math]::Abs($win.Top - $oldT) -lt 4) {
         if ($promptBox.Visibility -eq [System.Windows.Visibility]::Visible) {
@@ -416,6 +549,8 @@ $spriteHost.Add_MouseLeftButtonDown({
 
 # Menu contextuel clic droit
 $ctx = New-Object System.Windows.Controls.ContextMenu
+$mFeed = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Donner une ame a manger" }
+$mFeed.Add_Click({ Feed-Soul })
 $mComment = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Commenter ce que je fais" }
 $mComment.Add_Click({ Invoke-CompanionTick $true })
 $mAsk = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Lui parler..." }
@@ -432,6 +567,7 @@ $mComp.Add_Click({
 })
 $mQuit = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Fermer le widget" }
 $mQuit.Add_Click({ $win.Close() })
+[void]$ctx.Items.Add($mFeed)
 [void]$ctx.Items.Add($mComment)
 [void]$ctx.Items.Add($mAsk)
 [void]$ctx.Items.Add($mVoice)
@@ -585,6 +721,7 @@ $loopTimer.Start()
 
 $win.Add_Closed({
     $animTimer.Stop()
+    $dragWatchTimer.Stop()
     $approvalTimer.Stop()
     $roamTimer.Stop()
     $firstTimer.Stop()
