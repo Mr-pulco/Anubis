@@ -932,10 +932,19 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	app, title := ctxSnap.App, ctxSnap.Title
 	snap := s.telemetry.Snapshot()
 
-	react, reason := s.companion.ShouldReact(app, title, snap.GPUTempC, snap.CPUTempC, force)
+	var newVid companion.NewsItem
+	var hasNewVid bool
+	if s.news != nil && s.news.IsEnabled() {
+		newVid, hasNewVid = s.news.PopNewVideo(r.Context())
+	}
+
+	react, reason := s.companion.ShouldReact(app, title, snap.GPUTempC, snap.CPUTempC, force || hasNewVid)
 	if !react {
 		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": reason})
 		return
+	}
+	if hasNewVid {
+		reason = "youtube"
 	}
 
 	voicePreset, ok := s.presets.Get("anubis_voice")
@@ -1001,7 +1010,10 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		"Partage une courte réflexion un peu philosophique ou décalée sur le travail devant un écran, sans question.",
 	}
 	angle := angles[int(now.UnixNano()/1000)%len(angles)]
-	if s.news != nil && s.news.IsEnabled() && (force || (now.UnixNano()/1000)%3 == 0) {
+	if hasNewVid {
+		ctxParts = append(ctxParts, fmt.Sprintf("nouvelle vidéo YouTube : chaîne='%s', titre='%s'", newVid.Author, newVid.Title))
+		angle = fmt.Sprintf("Annonce tout de suite et naturellement que %s vient de sortir une nouvelle vidéo intitulée '%s', avec un mini commentaire spontané, sans poser de question.", newVid.Author, newVid.Title)
+	} else if s.news != nil && s.news.IsEnabled() && (force || (now.UnixNano()/1000)%3 == 0) {
 		if item, ok := s.news.PickHeadline(r.Context()); ok {
 			ctxParts = append(ctxParts, fmt.Sprintf("actu du jour [%s]='%s'", item.Source, item.Title))
 			angle = "Commente brièvement et naturellement cette actualité du jour comme un pote qui vient de la lire, sans poser de question."

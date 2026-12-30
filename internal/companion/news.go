@@ -11,16 +11,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
 
-// NewsItem représente un titre d'actualité du jour ou de la semaine.
+// NewsItem représente un titre d'actualité ou une nouvelle vidéo YouTube.
 type NewsItem struct {
+	ID      string `json:"id,omitempty"`
 	Title   string `json:"title"`
 	Source  string `json:"source"`
+	Author  string `json:"author,omitempty"`
 	PubDate string `json:"pub_date"`
+	IsVideo bool   `json:"is_video,omitempty"`
 }
 
 type rssFeed struct {
@@ -33,35 +37,57 @@ type rssFeed struct {
 	} `xml:"channel"`
 }
 
+type atomFeed struct {
+	Title   string `xml:"title"`
+	Entries []struct {
+		ID        string `xml:"id"`
+		Title     string `xml:"title"`
+		Published string `xml:"published"`
+		Author    struct {
+			Name string `xml:"name"`
+		} `xml:"author"`
+	} `xml:"entry"`
+}
+
+var (
+	reYTChannelPath = regexp.MustCompile(`/channel/(UC[a-zA-Z0-9_-]{20,})`)
+	reYTExternalID  = regexp.MustCompile(`"(?:externalId|browseId)"\s*:\s*"(UC[a-zA-Z0-9_-]{20,})"`)
+	reYTFeedLink    = regexp.MustCompile(`channel_id=(UC[a-zA-Z0-9_-]{20,})`)
+)
+
 var defaultFeedURLs = []string{
 	"https://www.francetvinfo.fr/titres.rss",
 	"https://news.google.com/rss?hl=fr&gl=FR&ceid=FR:fr",
 	"https://www.numerama.com/feed/",
 }
 
-// NewsFetcher récupère les actualités récentes en français via RSS (avec cache 20 min).
+// NewsFetcher récupère les actualités récentes en français via RSS et les vidéos YouTube via Atom.
 type NewsFetcher struct {
-	mu        sync.Mutex
-	enabled   bool
-	sources   []string
-	storePath string
-	cachedAt  time.Time
-	items     []NewsItem
-	client    *http.Client
-	rng       *rand.Rand
+	mu          sync.Mutex
+	enabled     bool
+	sources     []string
+	storePath   string
+	cachedAt    time.Time
+	items       []NewsItem
+	seenVideos  map[string]bool
+	lastYTPoll  time.Time
+	pendingVids []NewsItem
+	client      *http.Client
+	rng         *rand.Rand
 }
 
 func NewNewsFetcher() *NewsFetcher {
 	srcs := make([]string, len(defaultFeedURLs))
 	copy(srcs, defaultFeedURLs)
 	return &NewsFetcher{
-		sources: srcs,
-		client:  &http.Client{Timeout: 5 * time.Second},
-		rng:     rand.New(rand.NewSource(time.Now().UnixNano())),
+		sources:    srcs,
+		seenVideos: make(map[string]bool),
+		client:     &http.Client{Timeout: 5 * time.Second},
+		rng:        rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
-// SetStorePath configure un fichier JSON pour persister les sources RSS entre redémarrages.
+// SetStorePath configure un fichier JSON pour persister les sources RSS/YouTube entre redémarrages.
 func (n *NewsFetcher) SetStorePath(path string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -71,8 +97,9 @@ func (n *NewsFetcher) SetStorePath(path string) {
 		return
 	}
 	var saved struct {
-		Enabled *bool    `json:"enabled"`
-		Sources []string `json:"sources"`
+		Enabled    *bool    `json:"enabled"`
+		Sources    []string `json:"sources"`
+		SeenVideos []string `json:"seen_videos"`
 	}
 	if err := json.Unmarshal(b, &saved); err != nil {
 		return
@@ -83,6 +110,14 @@ func (n *NewsFetcher) SetStorePath(path string) {
 	if len(saved.Sources) > 0 {
 		n.sources = saved.Sources
 	}
+	if n.seenVideos == nil {
+		n.seenVideos = make(map[string]bool)
+	}
+	for _, id := range saved.SeenVideos {
+		if id != "" {
+			n.seenVideos[id] = true
+		}
+	}
 }
 
 func (n *NewsFetcher) saveLocked() {
@@ -90,9 +125,17 @@ func (n *NewsFetcher) saveLocked() {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(n.storePath), 0o755)
+	seen := make([]string, 0, len(n.seenVideos))
+	for id := range n.seenVideos {
+		seen = append(seen, id)
+		if len(seen) >= 200 {
+			break
+		}
+	}
 	b, err := json.MarshalIndent(map[string]any{
-		"enabled": n.enabled,
-		"sources": n.sources,
+		"enabled":     n.enabled,
+		"sources":     n.sources,
+		"seen_videos": seen,
 	}, "", "  ")
 	if err == nil {
 		_ = os.WriteFile(n.storePath, b, 0o644)
@@ -121,12 +164,15 @@ func (n *NewsFetcher) Sources() []string {
 	return out
 }
 
-// SetSources met à jour la liste des URLs RSS (http/https uniquement) et vide le cache.
+// SetSources met à jour la liste des URLs RSS/YouTube (http/https ou @handle) et vide le cache.
 func (n *NewsFetcher) SetSources(urls []string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
 	var clean []string
 	seen := make(map[string]bool)
 	for _, raw := range urls {
-		u := strings.TrimSpace(raw)
+		u := n.normalizeSourceURL(ctx, raw)
 		if u == "" || seen[u] {
 			continue
 		}
@@ -147,10 +193,70 @@ func (n *NewsFetcher) SetSources(urls []string) []string {
 	n.mu.Lock()
 	n.sources = clean
 	n.cachedAt = time.Time{}
+	n.lastYTPoll = time.Time{}
 	n.items = nil
+	n.pendingVids = nil
 	n.saveLocked()
 	n.mu.Unlock()
 	return clean
+}
+
+// normalizeSourceURL convertit les handles/URLs YouTube (@nom, /channel/UC...) en flux Atom YouTube.
+func (n *NewsFetcher) normalizeSourceURL(ctx context.Context, raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if strings.HasPrefix(u, "@") && !strings.ContainsAny(u, " \t\r\n/") {
+		u = "https://www.youtube.com/" + u
+	} else if strings.HasPrefix(u, "UC") && len(u) >= 22 && !strings.ContainsAny(u, " \t\r\n/:") {
+		return "https://www.youtube.com/feeds/videos.xml?channel_id=" + u
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(parsed.Host)
+	if strings.Contains(host, "youtube.com") || strings.Contains(host, "youtu.be") {
+		if resolved := n.resolveYouTubeFeedURL(ctx, u); resolved != "" {
+			return resolved
+		}
+	}
+	return u
+}
+
+func (n *NewsFetcher) resolveYouTubeFeedURL(ctx context.Context, rawURL string) string {
+	if strings.Contains(rawURL, "youtube.com/feeds/videos.xml") {
+		return rawURL
+	}
+	if m := reYTChannelPath.FindStringSubmatch(rawURL); len(m) == 2 {
+		return "https://www.youtube.com/feeds/videos.xml?channel_id=" + m[1]
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AnubisCompanion/1.0")
+	req.Header.Set("Accept-Language", "fr-FR,fr;q=0.9")
+	resp, err := n.client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return ""
+	}
+	if m := reYTFeedLink.FindSubmatch(body); len(m) == 2 {
+		return "https://www.youtube.com/feeds/videos.xml?channel_id=" + string(m[1])
+	}
+	if m := reYTExternalID.FindSubmatch(body); len(m) == 2 {
+		return "https://www.youtube.com/feeds/videos.xml?channel_id=" + string(m[1])
+	}
+	return ""
 }
 
 // PickHeadline retourne une actualité récente si l'accès Internet est activé.
@@ -208,6 +314,78 @@ func (n *NewsFetcher) SearchNews(ctx context.Context, query string) []NewsItem {
 	return n.fetchOneRSS(ctx, u, 6)
 }
 
+// PopNewVideo détecte et retourne une nouvelle vidéo YouTube non encore annoncée.
+func (n *NewsFetcher) PopNewVideo(ctx context.Context) (NewsItem, bool) {
+	n.mu.Lock()
+	if !n.enabled {
+		n.mu.Unlock()
+		return NewsItem{}, false
+	}
+	if len(n.pendingVids) > 0 {
+		vid := n.pendingVids[0]
+		n.pendingVids = n.pendingVids[1:]
+		n.mu.Unlock()
+		return vid, true
+	}
+	shouldPoll := time.Since(n.lastYTPoll) >= 3*time.Minute
+	n.mu.Unlock()
+
+	if !shouldPoll {
+		return NewsItem{}, false
+	}
+
+	var ytURLs []string
+	for _, u := range n.Sources() {
+		if strings.Contains(u, "youtube.com/feeds/videos.xml") {
+			ytURLs = append(ytURLs, u)
+		}
+	}
+	n.mu.Lock()
+	n.lastYTPoll = time.Now()
+	n.mu.Unlock()
+
+	if len(ytURLs) == 0 {
+		return NewsItem{}, false
+	}
+
+	var fetched []NewsItem
+	for _, u := range ytURLs {
+		fetched = append(fetched, n.fetchOneRSS(ctx, u, 3)...)
+	}
+	if len(fetched) == 0 {
+		return NewsItem{}, false
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	hadSeen := len(n.seenVideos) > 0
+	cutoff := time.Now().Add(-24 * time.Hour)
+	added := false
+	for _, it := range fetched {
+		if !it.IsVideo || it.ID == "" || n.seenVideos[it.ID] {
+			continue
+		}
+		n.seenVideos[it.ID] = true
+		added = true
+		// Au tout premier démarrage sans historique, on n'annonce que les vidéos sorties < 24h.
+		if !hadSeen {
+			if pub, err := time.Parse(time.RFC3339, it.PubDate); err != nil || pub.Before(cutoff) {
+				continue
+			}
+		}
+		n.pendingVids = append(n.pendingVids, it)
+	}
+	if added {
+		n.saveLocked()
+	}
+	if len(n.pendingVids) == 0 {
+		return NewsItem{}, false
+	}
+	vid := n.pendingVids[0]
+	n.pendingVids = n.pendingVids[1:]
+	return vid, true
+}
+
 func (n *NewsFetcher) fetchOneRSS(ctx context.Context, rawURL string, limit int) []NewsItem {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -226,24 +404,61 @@ func (n *NewsFetcher) fetchOneRSS(ctx context.Context, rawURL string, limit int)
 	if err != nil {
 		return nil
 	}
+	return parseFeedBytes(body, limit)
+}
+
+func parseFeedBytes(body []byte, limit int) []NewsItem {
 	var feed rssFeed
-	if err := xml.Unmarshal(body, &feed); err != nil {
+	if err := xml.Unmarshal(body, &feed); err == nil && len(feed.Channel.Items) > 0 {
+		src := strings.TrimSpace(feed.Channel.Title)
+		if len(src) > 32 {
+			src = src[:32]
+		}
+		var items []NewsItem
+		for _, it := range feed.Channel.Items {
+			title := strings.TrimSpace(html.UnescapeString(it.Title))
+			if title == "" {
+				continue
+			}
+			items = append(items, NewsItem{
+				Title:   title,
+				Source:  src,
+				PubDate: strings.TrimSpace(it.PubDate),
+			})
+			if len(items) >= limit {
+				break
+			}
+		}
+		return items
+	}
+
+	var atom atomFeed
+	if err := xml.Unmarshal(body, &atom); err != nil || len(atom.Entries) == 0 {
 		return nil
 	}
-	src := strings.TrimSpace(feed.Channel.Title)
-	if len(src) > 32 {
-		src = src[:32]
-	}
+	feedTitle := strings.TrimSpace(html.UnescapeString(atom.Title))
 	var items []NewsItem
-	for _, it := range feed.Channel.Items {
-		title := strings.TrimSpace(html.UnescapeString(it.Title))
+	for _, entry := range atom.Entries {
+		title := strings.TrimSpace(html.UnescapeString(entry.Title))
 		if title == "" {
 			continue
 		}
+		author := strings.TrimSpace(html.UnescapeString(entry.Author.Name))
+		if author == "" {
+			author = feedTitle
+		}
+		src := author
+		if len(src) > 32 {
+			src = src[:32]
+		}
+		isVideo := strings.HasPrefix(entry.ID, "yt:video:")
 		items = append(items, NewsItem{
+			ID:      strings.TrimSpace(entry.ID),
 			Title:   title,
 			Source:  src,
-			PubDate: strings.TrimSpace(it.PubDate),
+			Author:  author,
+			PubDate: strings.TrimSpace(entry.Published),
+			IsVideo: isVideo,
 		})
 		if len(items) >= limit {
 			break
