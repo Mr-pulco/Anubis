@@ -53,6 +53,8 @@ var (
 	reYTChannelPath = regexp.MustCompile(`/channel/(UC[a-zA-Z0-9_-]{20,})`)
 	reYTExternalID  = regexp.MustCompile(`"(?:externalId|browseId)"\s*:\s*"(UC[a-zA-Z0-9_-]{20,})"`)
 	reYTFeedLink    = regexp.MustCompile(`channel_id=(UC[a-zA-Z0-9_-]{20,})`)
+	reRSSLinkTag    = regexp.MustCompile(`(?is)<link[^>]+rel=["'][^"']*alternate[^"']*["'][^>]+type=["']application/(?:rss|atom)\+xml["'][^>]+href=["']([^"']+)["']`)
+	reRSSLinkTagAlt = regexp.MustCompile(`(?is)<link[^>]+href=["']([^"']+)["'][^>]+type=["']application/(?:rss|atom)\+xml["']`)
 )
 
 var defaultFeedURLs = []string{
@@ -221,8 +223,53 @@ func (n *NewsFetcher) normalizeSourceURL(ctx context.Context, raw string) string
 		if resolved := n.resolveYouTubeFeedURL(ctx, u); resolved != "" {
 			return resolved
 		}
+		return u
+	}
+	lowerPath := strings.ToLower(parsed.Path)
+	if !strings.Contains(lowerPath, "rss") && !strings.Contains(lowerPath, "feed") && !strings.HasSuffix(lowerPath, ".xml") {
+		if discovered := n.discoverRSSFeedURL(ctx, u); discovered != "" {
+			return discovered
+		}
 	}
 	return u
+}
+
+func (n *NewsFetcher) discoverRSSFeedURL(ctx context.Context, pageURL string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AnubisCompanion/1.0")
+	resp, err := n.client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return ""
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return ""
+	}
+	var href string
+	if m := reRSSLinkTag.FindSubmatch(body); len(m) == 2 {
+		href = string(m[1])
+	} else if m := reRSSLinkTagAlt.FindSubmatch(body); len(m) == 2 {
+		href = string(m[1])
+	}
+	if href == "" {
+		return ""
+	}
+	base, err := url.Parse(pageURL)
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(html.UnescapeString(strings.TrimSpace(href)))
+	if err != nil {
+		return ""
+	}
+	return base.ResolveReference(ref).String()
 }
 
 func (n *NewsFetcher) resolveYouTubeFeedURL(ctx context.Context, rawURL string) string {
@@ -312,6 +359,104 @@ func (n *NewsFetcher) SearchNews(ctx context.Context, query string) []NewsItem {
 	}
 	u := "https://news.google.com/rss/search?q=" + url.QueryEscape(query) + "&hl=fr&gl=FR&ceid=FR:fr"
 	return n.fetchOneRSS(ctx, u, 6)
+}
+
+// NeedsInternetLookup détecte si le message demande des actualités, infos ou vidéos récentes.
+func NeedsInternetLookup(msg string) bool {
+	low := strings.ToLower(msg)
+	keywords := []string{
+		"info", "infos", "actualit", "actu", "actus", "news", "nouvelle",
+		"vidéo", "video", "youtube", "youtubeur", "chaîne", "chaine",
+		"article", "rss", "site", "quoi de neuf", "aujourd'hui", "semaine",
+		"dernière", "dernier", "sorti", "internet", "web", "google", "cherche sur",
+	}
+	for _, kw := range keywords {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// FetchContextForQuery récupère les flux configurés (et complète via Google News si besoin).
+func (n *NewsFetcher) FetchContextForQuery(ctx context.Context, query string) []NewsItem {
+	n.mu.Lock()
+	on := n.enabled
+	fresh := time.Since(n.cachedAt) < 3*time.Minute && len(n.items) > 0
+	var pool []NewsItem
+	if fresh {
+		pool = append(pool, n.items...)
+	}
+	n.mu.Unlock()
+
+	if !on {
+		return nil
+	}
+	if !fresh {
+		items := n.fetchFeeds(ctx)
+		if len(items) > 0 {
+			n.mu.Lock()
+			n.items = items
+			n.cachedAt = time.Now()
+			n.mu.Unlock()
+			pool = items
+		}
+	}
+
+	seen := make(map[string]bool)
+	var out []NewsItem
+	for _, it := range pool {
+		if seen[it.Title] {
+			continue
+		}
+		seen[it.Title] = true
+		out = append(out, it)
+		if len(out) >= 12 {
+			break
+		}
+	}
+
+	// Si l'utilisateur demande un sujet précis, complète avec Google News FR.
+	topic := extractNewsTopic(query)
+	if topic != "" {
+		for _, it := range n.SearchNews(ctx, topic) {
+			if seen[it.Title] {
+				continue
+			}
+			seen[it.Title] = true
+			out = append(out, it)
+			if len(out) >= 16 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func extractNewsTopic(query string) string {
+	stop := map[string]bool{
+		"les": true, "des": true, "une": true, "sur": true, "dans": true,
+		"pour": true, "avec": true, "que": true, "qui": true, "quoi": true,
+		"est": true, "sont": true, "donne": true, "moi": true, "dis": true,
+		"infos": true, "info": true, "actualites": true, "actualités": true,
+		"actu": true, "actus": true, "news": true, "nouvelles": true,
+		"internet": true, "sites": true, "site": true, "aujourd": true, "hui": true,
+		"semaine": true, "jour": true, "chercher": true, "cherche": true, "regarde": true,
+		"youtube": true, "video": true, "videos": true, "vidéo": true, "vidéos": true,
+	}
+	fields := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
+		return r == ' ' || r == '\'' || r == '?' || r == '!' || r == ',' || r == '.' || r == ':'
+	})
+	var kept []string
+	for _, f := range fields {
+		if len(f) >= 3 && !stop[f] {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == 0 || len(kept) > 6 {
+		return ""
+	}
+	return strings.Join(kept, " ")
 }
 
 // PopNewVideo détecte et retourne une nouvelle vidéo YouTube non encore annoncée.

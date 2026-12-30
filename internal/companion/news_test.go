@@ -56,6 +56,12 @@ func TestYouTubeAtomAndNormalize(t *testing.T) {
 		srcs[1] != "https://www.youtube.com/feeds/videos.xml?channel_id=UC9-p3g7s5aB9cD1eF3gH5iK" {
 		t.Fatalf("normalisation YouTube incorrecte: %+v", srcs)
 	}
+	if !NeedsInternetLookup("donne moi les infos du jour") || NeedsInternetLookup("compile ce code Go") {
+		t.Fatal("détection NeedsInternetLookup incorrecte")
+	}
+	if got := extractNewsTopic("donne moi les infos sur l'intelligence artificielle"); got != "l'intelligence artificielle" && got != "intelligence artificielle" {
+		t.Fatalf("extractNewsTopic inattendu: %q", got)
+	}
 }
 
 func TestNewsFetcherLiveOptional(t *testing.T) {

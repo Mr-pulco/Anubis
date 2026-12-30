@@ -197,18 +197,34 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		req.Tools = presets.PruneTools(req.Tools, preset.ToolsAndGrammar)
 	}
 
-	// Injection du system prompt du profil (+ instructions outils si Mode Agent)
+	// Injection du system prompt du profil (+ instructions outils si Mode Agent + actus Internet si demandé)
 	msgs := make([]balance.Message, 0, len(req.Messages)+1)
-	sysContent := preset.SystemPrompt
+	extraSys := ""
 	if req.AgentMode && s.agentRunner != nil {
-		sysContent += s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
+		extraSys += s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
 	}
-	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
-		if req.AgentMode && s.agentRunner != nil {
-			msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())})
-		} else {
-			msgs = append(msgs, req.Messages[0])
+	lastUserMsg := req.Messages[len(req.Messages)-1].Content
+	if s.news != nil && s.news.IsEnabled() && companion.NeedsInternetLookup(lastUserMsg) {
+		newsCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		items := s.news.FetchContextForQuery(newsCtx, lastUserMsg)
+		cancel()
+		if len(items) > 0 {
+			var nb strings.Builder
+			nb.WriteString("\n\n[DONNÉES INTERNET EN DIRECT — Sites configurés & Actualités]\n")
+			for _, it := range items {
+				if it.IsVideo {
+					nb.WriteString(fmt.Sprintf("- [YouTube: %s] %s (%s)\n", it.Author, it.Title, it.PubDate))
+				} else {
+					nb.WriteString(fmt.Sprintf("- [%s] %s (%s)\n", it.Source, it.Title, it.PubDate))
+				}
+			}
+			nb.WriteString("Réponds directement en utilisant uniquement ces informations réelles récupérées sur Internet (cite les sources/chaînes et titres). N'invente rien.\n")
+			extraSys += nb.String()
 		}
+	}
+	sysContent := preset.SystemPrompt + extraSys
+	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+		msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + extraSys})
 		msgs = append(msgs, req.Messages[1:]...)
 	} else {
 		if sysContent != "" {
