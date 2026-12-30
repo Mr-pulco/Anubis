@@ -258,10 +258,21 @@ function Set-EyeColor([string]$hex) {
     $eye.Fill = $brush
 }
 
+$script:pinnedBubble = $false
+
 $hideTimer = New-Object System.Windows.Threading.DispatcherTimer
 $hideTimer.Interval = [TimeSpan]::FromSeconds(8)
 $hideTimer.Add_Tick({
     $hideTimer.Stop()
+    $script:pinnedBubble = $false
+    $bubble.Visibility = [System.Windows.Visibility]::Collapsed
+})
+
+$bubble.Add_MouseLeftButtonDown({
+    param($s, $e)
+    $e.Handled = $true
+    $hideTimer.Stop()
+    $script:pinnedBubble = $false
     $bubble.Visibility = [System.Windows.Visibility]::Collapsed
 })
 
@@ -270,8 +281,13 @@ function Show-Bubble([string]$text, [int]$secs = 8) {
     $bubbleText.Text = $text
     $bubble.Visibility = [System.Windows.Visibility]::Visible
     $hideTimer.Stop()
-    $hideTimer.Interval = [TimeSpan]::FromSeconds($secs)
-    $hideTimer.Start()
+    if ($secs -le 0) {
+        $script:pinnedBubble = $true
+    } else {
+        $script:pinnedBubble = $false
+        $hideTimer.Interval = [TimeSpan]::FromSeconds($secs)
+        $hideTimer.Start()
+    }
 }
 
 function Play-AnubisVoice([string]$text) {
@@ -309,7 +325,7 @@ $http.Dispose()
 
 function Invoke-CompanionTick([bool]$force) {
     if ($script:busy) { return }
-    if (-not $force -and -not $script:companionOn) { return }
+    if (-not $force -and (-not $script:companionOn -or $script:pinnedBubble)) { return }
     $script:busy = $true
     if ($force) { Set-EyeColor "#38BDF8" }
     $url = "$BaseUrl/v1/companion/tick"
@@ -390,7 +406,7 @@ return $out
             Show-Bubble "Erreur: $($err.Exception.Message)" 5
         } elseif ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
             $ans = [string]$res[0]
-            Show-Bubble $ans 12
+            Show-Bubble $ans 0
             Play-AnubisVoice $ans
         } else {
             Show-Bubble "Pas de reponse du serveur." 4
