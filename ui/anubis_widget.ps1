@@ -208,6 +208,16 @@ $soulOrb      = $win.FindName("SoulOrb")
 $soulPos      = $win.FindName("SoulPos")
 $anubisCanvas = $win.FindName("AnubisCanvas")
 
+# Garde le personnage fixe a l'ecran quand une bulle ou la barre de saisie apparait/disparait
+$win.Add_SizeChanged({
+    param($s, $e)
+    if ($e.PreviousSize.Width -le 0 -or $e.PreviousSize.Height -le 0) { return }
+    $dw = $e.NewSize.Width - $e.PreviousSize.Width
+    $dh = $e.NewSize.Height - $e.PreviousSize.Height
+    if ([Math]::Abs($dw) -gt 0.1) { $win.Left -= ($dw / 2.0) }
+    if ([Math]::Abs($dh) -gt 0.1) { $win.Top  -= $dh }
+})
+
 function Get-AllRectangles($parent) {
     $list = @()
     if ($parent -is [System.Windows.Shapes.Rectangle]) {
