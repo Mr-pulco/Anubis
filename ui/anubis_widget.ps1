@@ -646,7 +646,9 @@ function Start-ZoneSelector {
     $ov.Cursor = [System.Windows.Input.Cursors]::Cross
 
     $cv = New-Object System.Windows.Controls.Canvas
+    $cv.Background = [System.Windows.Media.Brushes]::Transparent
     $hint = New-Object System.Windows.Controls.Border
+    $hint.IsHitTestVisible = $false
     $hint.Background = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#EB161922")
     $hint.BorderBrush = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#FFD4A843")
     $hint.BorderThickness = New-Object System.Windows.Thickness(1.5)
@@ -663,6 +665,7 @@ function Start-ZoneSelector {
     [void]$cv.Children.Add($hint)
 
     $rect = New-Object System.Windows.Shapes.Rectangle
+    $rect.IsHitTestVisible = $false
     $rect.Stroke = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#FFEF4444")
     $rect.StrokeThickness = 2.0
     $rect.Fill = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#38EF4444")
@@ -670,26 +673,31 @@ function Start-ZoneSelector {
     [void]$cv.Children.Add($rect)
 
     $ov.Content = $cv
-    $dragStart = $null
+    $ov.Focusable = $true
+    $script:zoneDragStart = $null
 
+    $ov.Add_Loaded({
+        $ov.Activate() | Out-Null
+        $ov.Focus() | Out-Null
+    })
     $ov.Add_MouseLeftButtonDown({
         param($s, $e)
-        $dragStart = $e.GetPosition($cv)
-        [System.Windows.Controls.Canvas]::SetLeft($rect, $dragStart.X)
-        [System.Windows.Controls.Canvas]::SetTop($rect, $dragStart.Y)
+        $script:zoneDragStart = $e.GetPosition($cv)
+        [System.Windows.Controls.Canvas]::SetLeft($rect, $script:zoneDragStart.X)
+        [System.Windows.Controls.Canvas]::SetTop($rect, $script:zoneDragStart.Y)
         $rect.Width = 0
         $rect.Height = 0
         $rect.Visibility = [System.Windows.Visibility]::Visible
-        $cv.CaptureMouse() | Out-Null
+        $ov.CaptureMouse() | Out-Null
     })
     $ov.Add_MouseMove({
         param($s, $e)
-        if ($dragStart -eq $null) { return }
+        if ($script:zoneDragStart -eq $null) { return }
         $p = $e.GetPosition($cv)
-        $x = [Math]::Min($dragStart.X, $p.X)
-        $y = [Math]::Min($dragStart.Y, $p.Y)
-        $w = [Math]::Abs($p.X - $dragStart.X)
-        $h = [Math]::Abs($p.Y - $dragStart.Y)
+        $x = [Math]::Min($script:zoneDragStart.X, $p.X)
+        $y = [Math]::Min($script:zoneDragStart.Y, $p.Y)
+        $w = [Math]::Abs($p.X - $script:zoneDragStart.X)
+        $h = [Math]::Abs($p.Y - $script:zoneDragStart.Y)
         [System.Windows.Controls.Canvas]::SetLeft($rect, $x)
         [System.Windows.Controls.Canvas]::SetTop($rect, $y)
         $rect.Width = $w
@@ -697,14 +705,14 @@ function Start-ZoneSelector {
     })
     $ov.Add_MouseLeftButtonUp({
         param($s, $e)
-        if ($dragStart -eq $null) { return }
-        $cv.ReleaseMouseCapture()
+        if ($script:zoneDragStart -eq $null) { return }
+        $ov.ReleaseMouseCapture()
         $p = $e.GetPosition($cv)
-        $x = [Math]::Min($dragStart.X, $p.X) + $ov.Left
-        $y = [Math]::Min($dragStart.Y, $p.Y) + $ov.Top
-        $w = [Math]::Abs($p.X - $dragStart.X)
-        $h = [Math]::Abs($p.Y - $dragStart.Y)
-        $dragStart = $null
+        $x = [Math]::Min($script:zoneDragStart.X, $p.X) + $ov.Left
+        $y = [Math]::Min($script:zoneDragStart.Y, $p.Y) + $ov.Top
+        $w = [Math]::Abs($p.X - $script:zoneDragStart.X)
+        $h = [Math]::Abs($p.Y - $script:zoneDragStart.Y)
+        $script:zoneDragStart = $null
         $ov.Close()
         if ($w -ge 20 -and $h -ge 20) {
             $script:exclZone = @{
