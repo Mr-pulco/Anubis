@@ -226,20 +226,30 @@ $script:eatingSoul = $false
 
 $script:cfgFile = Join-Path $env:TEMP "anubis_widget_cfg.json"
 $script:cfg = @{
-    staticMode     = $false
-    walkSpeed      = 5.5
-    roamInterval   = 14
-    commentDelay   = 17
-    bubbleDuration = 9
-    bubbleWidth    = 280
-    widgetScale    = 1.0
-    opacity        = 1.0
-    topmost        = $true
-    voiceOn        = $true
-    companionOn    = $true
-    complainOn     = $true
-    blinkOn        = $true
-    idleAnimOn     = $true
+    staticMode        = $false
+    walkSpeed         = 5.5
+    roamInterval      = 14
+    roamRadius        = 240
+    commentDelay      = 17
+    firstCommentDelay = 3
+    bubbleDuration    = 9
+    bubbleWidth       = 280
+    bubbleFontSize    = 12.5
+    bubbleAccent      = "#FFD4A843"
+    eyeColor          = "#FBBF24"
+    widgetScale       = 1.0
+    opacity           = 1.0
+    topmost           = $true
+    voiceOn           = $true
+    companionOn       = $true
+    complainOn        = $true
+    shakeSensitivity  = 3
+    doubleClickFeed   = $true
+    blinkOn           = $true
+    idleAnimOn        = $true
+    startAtHome       = $false
+    homeLeft          = -1.0
+    homeTop           = -1.0
 }
 
 function Save-WidgetConfig {
@@ -254,6 +264,16 @@ function Apply-WidgetConfig {
     $win.Opacity = $op
     $bw = [Math]::Min(440.0, [Math]::Max(200.0, [double]$script:cfg.bubbleWidth))
     $bubble.MaxWidth = $bw
+    $fs = [Math]::Min(18.0, [Math]::Max(10.0, [double]$script:cfg.bubbleFontSize))
+    $bubbleText.FontSize = $fs
+    $bubbleText.LineHeight = [Math]::Round($fs * 1.44, 1)
+    try {
+        $bc = (New-Object System.Windows.Media.BrushConverter).ConvertFromString([string]$script:cfg.bubbleAccent)
+        $bubble.BorderBrush = $bc
+    } catch {}
+    if (-not $script:busy -and -not $script:speaking -and -not $script:eatingSoul) {
+        try { Set-EyeColor ([string]$script:cfg.eyeColor) } catch {}
+    }
     $sc = [Math]::Min(1.8, [Math]::Max(0.6, [double]$script:cfg.widgetScale))
     $spriteHost.LayoutTransform = New-Object System.Windows.Media.ScaleTransform($sc, $sc)
     $script:voiceOn = [bool]$script:cfg.voiceOn
@@ -276,6 +296,10 @@ function Load-WidgetConfig {
         } catch {}
     }
     Apply-WidgetConfig
+    if ($script:cfg.startAtHome -and [double]$script:cfg.homeLeft -ge 0 -and [double]$script:cfg.homeTop -ge 0) {
+        $win.Left = [double]$script:cfg.homeLeft
+        $win.Top  = [double]$script:cfg.homeTop
+    }
 }
 
 Load-WidgetConfig
@@ -375,7 +399,7 @@ $http.Dispose()
         param($r, $err)
         $script:speaking = $false
         $jawOffset.Y = 0
-        Set-EyeColor "#FBBF24"
+        Set-EyeColor ([string]$script:cfg.eyeColor)
     }
 }
 
@@ -403,7 +427,7 @@ return $raw
     Start-BgTask $code @{ Url = $url } {
         param($res, $err)
         $script:busy = $false
-        Set-EyeColor "#FBBF24"
+        Set-EyeColor ([string]$script:cfg.eyeColor)
         if ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
             try {
                 $data = ([string]$res[0]) | ConvertFrom-Json
@@ -457,7 +481,7 @@ return $out
     Start-BgTask $code @{ BaseUrl = $BaseUrl; Question = $q } {
         param($res, $err)
         $script:busy = $false
-        Set-EyeColor "#FBBF24"
+        Set-EyeColor ([string]$script:cfg.eyeColor)
         if ($err -ne $null) {
             Show-Bubble "Erreur: $($err.Exception.Message)" 5
         } elseif ($res -and $res.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$res[0])) {
@@ -530,7 +554,7 @@ function Feed-Soul() {
             $soulOrb.Visibility = [System.Windows.Visibility]::Collapsed
             $jawOffset.Y = 0.0
             $script:eatingSoul = $false
-            Set-EyeColor "#FBBF24"
+            Set-EyeColor ([string]$script:cfg.eyeColor)
             $lines = @(
                 "Miam ! Une âme bien fraîche. Un peu salée mais ça passe.",
                 "Encore une âme ! Elle pesait moins lourd qu'une plume.",
@@ -573,7 +597,8 @@ $dragWatchTimer.Add_Tick({
             }
             $script:shakeFlips++
             $script:shakeResetAt = $now
-            if ($script:shakeFlips -ge 3) {
+            $sens = [Math]::Max(2, [int]$script:cfg.shakeSensitivity)
+            if ($script:shakeFlips -ge $sens) {
                 $script:shakeFlips = 0
                 Invoke-Complain "shake"
             }
@@ -592,7 +617,7 @@ $dragWatchTimer.Add_Tick({
 # Drag fluide vs clic simple / double-clic (nourrir)
 $spriteHost.Add_MouseLeftButtonDown({
     param($s, $e)
-    if ($e.ClickCount -eq 2) {
+    if ($e.ClickCount -eq 2 -and $script:cfg.doubleClickFeed) {
         Feed-Soul
         return
     }
@@ -880,6 +905,9 @@ function Open-WidgetSettings {
         <CheckBox x:Name="ChkStatic" Content="Mode statique (ne se deplace pas tout seul)" Foreground="#FFF1F5F9" Margin="0,3"/>
         <CheckBox x:Name="ChkTopmost" Content="Toujours au premier plan" Foreground="#FFF1F5F9" Margin="0,3"/>
         <CheckBox x:Name="ChkComplain" Content="Reagir si secoue ou deplace trop vite" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <CheckBox x:Name="ChkDblFeed" Content="Double-clic sur Anubis pour nourrir (ame)" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <CheckBox x:Name="ChkStartHome" Content="Demarrer a la position memorisee" Foreground="#FFF1F5F9" Margin="0,3"/>
+        <Button x:Name="BtnSetHome" Content="Memoriser ma position actuelle" Margin="0,5,0,2" Padding="8,4" Background="#FF1E293B" Foreground="#FFD4A843" BorderThickness="0" HorizontalAlignment="Left" Cursor="Hand"/>
 
         <DockPanel Margin="0,8,0,2">
           <TextBlock Text="Vitesse de marche" Foreground="#FFE2E8F0"/>
@@ -892,6 +920,18 @@ function Open-WidgetSettings {
           <TextBlock x:Name="ValRoam" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
         </DockPanel>
         <Slider x:Name="SlRoam" Minimum="5" Maximum="45" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Rayon max de patrouille (px)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValRoamRad" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlRoamRad" Minimum="80" Maximum="600" SmallChange="20" LargeChange="40" TickFrequency="20" IsSnapToTickEnabled="True"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Sensibilite secousse (allers-retours)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValShake" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlShake" Minimum="2" Maximum="8" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"/>
 
         <TextBlock Text="APPARENCE" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,14,0,6"/>
         <DockPanel Margin="0,4,0,2">
@@ -912,12 +952,42 @@ function Open-WidgetSettings {
         </DockPanel>
         <Slider x:Name="SlBubbleW" Minimum="200" Maximum="440" SmallChange="10" LargeChange="20" TickFrequency="10" IsSnapToTickEnabled="True"/>
 
-        <CheckBox x:Name="ChkIdle" Content="Animation au repos (respiration)" Foreground="#FFF1F5F9" Margin="0,6,0,3"/>
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Taille texte des bulles (pt)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValBubbleFS" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlBubbleFS" Minimum="10" Maximum="18" SmallChange="0.5" LargeChange="1" TickFrequency="0.5" IsSnapToTickEnabled="True"/>
+
+        <TextBlock Text="Couleur bordure des bulles" Foreground="#FFE2E8F0" Margin="0,8,0,2"/>
+        <ComboBox x:Name="CbAccent" Background="#FF1E293B" Foreground="#FF0F172A">
+          <ComboBoxItem Content="Or Anubis" Tag="#FFD4A843"/>
+          <ComboBoxItem Content="Bleu Cyber" Tag="#FF60A5FA"/>
+          <ComboBoxItem Content="Emeraude" Tag="#FF4ADE80"/>
+          <ComboBoxItem Content="Rouge Rubis" Tag="#FFF87171"/>
+          <ComboBoxItem Content="Violet" Tag="#FFC084FC"/>
+        </ComboBox>
+
+        <TextBlock Text="Couleur des yeux (repos)" Foreground="#FFE2E8F0" Margin="0,8,0,2"/>
+        <ComboBox x:Name="CbEye" Background="#FF1E293B" Foreground="#FF0F172A">
+          <ComboBoxItem Content="Ambre" Tag="#FBBF24"/>
+          <ComboBoxItem Content="Cyan" Tag="#38BDF8"/>
+          <ComboBoxItem Content="Emeraude" Tag="#4ADE80"/>
+          <ComboBoxItem Content="Rubis" Tag="#F87171"/>
+          <ComboBoxItem Content="Blanc" Tag="#F8FAFC"/>
+        </ComboBox>
+
+        <CheckBox x:Name="ChkIdle" Content="Animation au repos (respiration)" Foreground="#FFF1F5F9" Margin="0,8,0,3"/>
         <CheckBox x:Name="ChkBlink" Content="Clignement des yeux" Foreground="#FFF1F5F9" Margin="0,3"/>
 
         <TextBlock Text="COMMENTAIRES &amp; VOIX" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,14,0,6"/>
         <CheckBox x:Name="ChkCompanion" Content="Commentaires autonomes actifs" Foreground="#FFF1F5F9" Margin="0,3"/>
         <CheckBox x:Name="ChkVoice" Content="Voix activee" Foreground="#FFF1F5F9" Margin="0,3"/>
+
+        <DockPanel Margin="0,8,0,2">
+          <TextBlock Text="Delai premier commentaire (s)" Foreground="#FFE2E8F0"/>
+          <TextBlock x:Name="ValFirstC" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="#FFD4A843" FontWeight="Bold"/>
+        </DockPanel>
+        <Slider x:Name="SlFirstC" Minimum="2" Maximum="30" SmallChange="1" LargeChange="2" TickFrequency="1" IsSnapToTickEnabled="True"/>
 
         <DockPanel Margin="0,8,0,2">
           <TextBlock Text="Delai entre commentaires (s)" Foreground="#FFE2E8F0"/>
@@ -953,28 +1023,41 @@ function Open-WidgetSettings {
     $chkStatic    = $sw.FindName("ChkStatic")
     $chkTopmost   = $sw.FindName("ChkTopmost")
     $chkComplain  = $sw.FindName("ChkComplain")
+    $chkDblFeed   = $sw.FindName("ChkDblFeed")
+    $chkStartHome = $sw.FindName("ChkStartHome")
+    $btnSetHome   = $sw.FindName("BtnSetHome")
     $chkIdle      = $sw.FindName("ChkIdle")
     $chkBlink     = $sw.FindName("ChkBlink")
     $chkCompanion = $sw.FindName("ChkCompanion")
     $chkVoice     = $sw.FindName("ChkVoice")
+    $cbAccent     = $sw.FindName("CbAccent")
+    $cbEye        = $sw.FindName("CbEye")
 
     $slWalk      = $sw.FindName("SlWalk");      $valWalk      = $sw.FindName("ValWalk")
     $slRoam      = $sw.FindName("SlRoam");      $valRoam      = $sw.FindName("ValRoam")
+    $slRoamRad   = $sw.FindName("SlRoamRad");   $valRoamRad   = $sw.FindName("ValRoamRad")
+    $slShake     = $sw.FindName("SlShake");     $valShake     = $sw.FindName("ValShake")
     $slScale     = $sw.FindName("SlScale");     $valScale     = $sw.FindName("ValScale")
     $slOpacity   = $sw.FindName("SlOpacity");   $valOpacity   = $sw.FindName("ValOpacity")
     $slBubbleW   = $sw.FindName("SlBubbleW");   $valBubbleW   = $sw.FindName("ValBubbleW")
+    $slBubbleFS  = $sw.FindName("SlBubbleFS");  $valBubbleFS  = $sw.FindName("ValBubbleFS")
+    $slFirstC    = $sw.FindName("SlFirstC");    $valFirstC    = $sw.FindName("ValFirstC")
     $slComment   = $sw.FindName("SlComment");   $valComment   = $sw.FindName("ValComment")
     $slBubbleDur = $sw.FindName("SlBubbleDur"); $valBubbleDur = $sw.FindName("ValBubbleDur")
 
     $slWalk.Tag      = @{ Txt = $valWalk;      Fmt = "{0:0.0} px" }
     $slRoam.Tag      = @{ Txt = $valRoam;      Fmt = "{0:0} s" }
+    $slRoamRad.Tag   = @{ Txt = $valRoamRad;   Fmt = "{0:0} px" }
+    $slShake.Tag     = @{ Txt = $valShake;     Fmt = "{0:0}" }
     $slScale.Tag     = @{ Txt = $valScale;     Fmt = "{0:0}%" ; Mul = 100 }
     $slOpacity.Tag   = @{ Txt = $valOpacity;   Fmt = "{0:0}%" ; Mul = 100 }
     $slBubbleW.Tag   = @{ Txt = $valBubbleW;   Fmt = "{0:0} px" }
+    $slBubbleFS.Tag  = @{ Txt = $valBubbleFS;  Fmt = "{0:0.0} pt" }
+    $slFirstC.Tag    = @{ Txt = $valFirstC;    Fmt = "{0:0} s" }
     $slComment.Tag   = @{ Txt = $valComment;   Fmt = "{0:0} s" }
     $slBubbleDur.Tag = @{ Txt = $valBubbleDur; Fmt = "{0:0} s" }
 
-    foreach ($sl in @($slWalk, $slRoam, $slScale, $slOpacity, $slBubbleW, $slComment, $slBubbleDur)) {
+    foreach ($sl in @($slWalk, $slRoam, $slRoamRad, $slShake, $slScale, $slOpacity, $slBubbleW, $slBubbleFS, $slFirstC, $slComment, $slBubbleDur)) {
         $sl.Add_ValueChanged({
             param($sender, $e)
             $info = $sender.Tag
@@ -984,50 +1067,83 @@ function Open-WidgetSettings {
         })
     }
 
+    $selectTag = {
+        param($cb, $tagVal)
+        for ($i = 0; $i -lt $cb.Items.Count; $i++) {
+            if ([string]$cb.Items[$i].Tag -eq [string]$tagVal) { $cb.SelectedIndex = $i; return }
+        }
+        if ($cb.Items.Count -gt 0) { $cb.SelectedIndex = 0 }
+    }
+
     $fillUI = {
         param($c)
         $chkStatic.IsChecked    = [bool]$c.staticMode
         $chkTopmost.IsChecked   = [bool]$c.topmost
         $chkComplain.IsChecked  = [bool]$c.complainOn
+        $chkDblFeed.IsChecked   = [bool]$c.doubleClickFeed
+        $chkStartHome.IsChecked = [bool]$c.startAtHome
         $chkIdle.IsChecked      = [bool]$c.idleAnimOn
         $chkBlink.IsChecked     = [bool]$c.blinkOn
         $chkCompanion.IsChecked = [bool]$c.companionOn
         $chkVoice.IsChecked     = [bool]$c.voiceOn
         $slWalk.Value           = [double]$c.walkSpeed
         $slRoam.Value           = [double]$c.roamInterval
+        $slRoamRad.Value        = [double]$c.roamRadius
+        $slShake.Value          = [double]$c.shakeSensitivity
         $slScale.Value          = [double]$c.widgetScale
         $slOpacity.Value        = [double]$c.opacity
         $slBubbleW.Value        = [double]$c.bubbleWidth
+        $slBubbleFS.Value       = [double]$c.bubbleFontSize
+        $slFirstC.Value         = [double]$c.firstCommentDelay
         $slComment.Value        = [double]$c.commentDelay
         $slBubbleDur.Value      = [double]$c.bubbleDuration
+        & $selectTag $cbAccent $c.bubbleAccent
+        & $selectTag $cbEye    $c.eyeColor
     }
     & $fillUI $script:cfg
 
+    $btnSetHome.Add_Click({
+        $script:cfg.homeLeft = [Math]::Round($win.Left, 0)
+        $script:cfg.homeTop  = [Math]::Round($win.Top, 0)
+        $chkStartHome.IsChecked = $true
+        $btnSetHome.Content = "Position memorisee ($($script:cfg.homeLeft), $($script:cfg.homeTop))"
+    })
+
     $sw.FindName("BtnReset").Add_Click({
         $def = @{
-            staticMode = $false; walkSpeed = 5.5; roamInterval = 14; commentDelay = 17
-            bubbleDuration = 9; bubbleWidth = 280; widgetScale = 1.0; opacity = 1.0
-            topmost = $true; voiceOn = $true; companionOn = $true; complainOn = $true
-            blinkOn = $true; idleAnimOn = $true
+            staticMode = $false; walkSpeed = 5.5; roamInterval = 14; roamRadius = 240
+            commentDelay = 17; firstCommentDelay = 3; bubbleDuration = 9; bubbleWidth = 280
+            bubbleFontSize = 12.5; bubbleAccent = "#FFD4A843"; eyeColor = "#FBBF24"
+            widgetScale = 1.0; opacity = 1.0; topmost = $true; voiceOn = $true
+            companionOn = $true; complainOn = $true; shakeSensitivity = 3
+            doubleClickFeed = $true; blinkOn = $true; idleAnimOn = $true; startAtHome = $false
         }
         & $fillUI $def
     })
     $sw.FindName("BtnCancel").Add_Click({ $sw.Close() })
     $sw.FindName("BtnSave").Add_Click({
-        $script:cfg.staticMode     = [bool]$chkStatic.IsChecked
-        $script:cfg.topmost        = [bool]$chkTopmost.IsChecked
-        $script:cfg.complainOn     = [bool]$chkComplain.IsChecked
-        $script:cfg.idleAnimOn     = [bool]$chkIdle.IsChecked
-        $script:cfg.blinkOn        = [bool]$chkBlink.IsChecked
-        $script:cfg.companionOn    = [bool]$chkCompanion.IsChecked
-        $script:cfg.voiceOn        = [bool]$chkVoice.IsChecked
-        $script:cfg.walkSpeed      = [Math]::Round([double]$slWalk.Value, 1)
-        $script:cfg.roamInterval   = [int]$slRoam.Value
-        $script:cfg.widgetScale    = [Math]::Round([double]$slScale.Value, 2)
-        $script:cfg.opacity        = [Math]::Round([double]$slOpacity.Value, 2)
-        $script:cfg.bubbleWidth    = [int]$slBubbleW.Value
-        $script:cfg.commentDelay   = [int]$slComment.Value
-        $script:cfg.bubbleDuration = [int]$slBubbleDur.Value
+        $script:cfg.staticMode        = [bool]$chkStatic.IsChecked
+        $script:cfg.topmost           = [bool]$chkTopmost.IsChecked
+        $script:cfg.complainOn        = [bool]$chkComplain.IsChecked
+        $script:cfg.doubleClickFeed   = [bool]$chkDblFeed.IsChecked
+        $script:cfg.startAtHome       = [bool]$chkStartHome.IsChecked
+        $script:cfg.idleAnimOn        = [bool]$chkIdle.IsChecked
+        $script:cfg.blinkOn           = [bool]$chkBlink.IsChecked
+        $script:cfg.companionOn       = [bool]$chkCompanion.IsChecked
+        $script:cfg.voiceOn           = [bool]$chkVoice.IsChecked
+        $script:cfg.walkSpeed         = [Math]::Round([double]$slWalk.Value, 1)
+        $script:cfg.roamInterval      = [int]$slRoam.Value
+        $script:cfg.roamRadius        = [int]$slRoamRad.Value
+        $script:cfg.shakeSensitivity  = [int]$slShake.Value
+        $script:cfg.widgetScale       = [Math]::Round([double]$slScale.Value, 2)
+        $script:cfg.opacity           = [Math]::Round([double]$slOpacity.Value, 2)
+        $script:cfg.bubbleWidth       = [int]$slBubbleW.Value
+        $script:cfg.bubbleFontSize    = [Math]::Round([double]$slBubbleFS.Value, 1)
+        $script:cfg.firstCommentDelay = [int]$slFirstC.Value
+        $script:cfg.commentDelay      = [int]$slComment.Value
+        $script:cfg.bubbleDuration    = [int]$slBubbleDur.Value
+        if ($cbAccent.SelectedItem) { $script:cfg.bubbleAccent = [string]$cbAccent.SelectedItem.Tag }
+        if ($cbEye.SelectedItem)    { $script:cfg.eyeColor     = [string]$cbEye.SelectedItem.Tag }
         Apply-WidgetConfig
         Save-WidgetConfig
         $sw.Close()
@@ -1199,9 +1315,11 @@ $roamTimer.Add_Tick({
     $wa = [System.Windows.SystemParameters]::WorkArea
     $maxX = [Math]::Max($wa.Left + 20, $wa.Right - 220)
     $maxY = [Math]::Max($wa.Top + 40, $wa.Bottom - 200)
+    $rad = [Math]::Max(80, [int]$script:cfg.roamRadius)
+    $radY = [Math]::Max(50, [int]($rad / 2))
     for ($try = 0; $try -lt 12; $try++) {
-        $nx = $win.Left + $script:rng.Next(-240, 241)
-        $ny = $win.Top  + $script:rng.Next(-120, 121)
+        $nx = $win.Left + $script:rng.Next(-$rad, $rad + 1)
+        $ny = $win.Top  + $script:rng.Next(-$radY, $radY + 1)
         $tx = [Math]::Min($maxX, [Math]::Max($wa.Left + 20, $nx))
         $ty = [Math]::Min($maxY, [Math]::Max($wa.Top + 40, $ny))
         $midX = ($win.Left + $tx) / 2.0
@@ -1215,9 +1333,9 @@ $roamTimer.Add_Tick({
 })
 $roamTimer.Start()
 
-# Premier commentaire spontane au bout de 3 secondes, puis boucle rapide <35s
+# Premier commentaire spontane au demarrage
 $firstTimer = New-Object System.Windows.Threading.DispatcherTimer
-$firstTimer.Interval = [TimeSpan]::FromSeconds(3)
+$firstTimer.Interval = [TimeSpan]::FromSeconds([Math]::Max(2, [int]$script:cfg.firstCommentDelay))
 $firstTimer.Add_Tick({
     $firstTimer.Stop()
     Invoke-CompanionTick $false
