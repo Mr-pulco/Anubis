@@ -565,6 +565,37 @@ $mComp.Add_Click({
     $script:companionOn = -not $script:companionOn
     Show-Bubble ($(if ($script:companionOn) { "Veille active." } else { "Veille en pause." })) 3
 })
+$mNet = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Acces Internet (Actus) ON / OFF" }
+$mNet.Add_Click({
+    $code = @'
+param($BaseUrl)
+Add-Type -AssemblyName System.Net.Http
+$http = New-Object System.Net.Http.HttpClient
+$http.Timeout = [TimeSpan]::FromSeconds(5)
+$curRaw = $http.GetStringAsync("$BaseUrl/v1/companion/net").GetAwaiter().GetResult()
+$cur = ($curRaw | ConvertFrom-Json).enabled
+$next = -not [bool]$cur
+$body = @{ enabled = $next } | ConvertTo-Json -Compress
+$content = New-Object System.Net.Http.StringContent($body, [System.Text.Encoding]::UTF8, "application/json")
+$resp = $http.PostAsync("$BaseUrl/v1/companion/net", $content).GetAwaiter().GetResult()
+$out = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+$http.Dispose()
+return $out
+'@
+    Start-BgTask $code @{ BaseUrl = $BaseUrl } {
+        param($res, $err)
+        if ($res -and $res.Count -gt 0) {
+            try {
+                $d = ([string]$res[0]) | ConvertFrom-Json
+                if ($d.enabled) {
+                    Show-Bubble "Acces Internet active : je peux suivre l'actu du jour." 4
+                } else {
+                    Show-Bubble "Acces Internet coupe." 3
+                }
+            } catch {}
+        }
+    }
+})
 $mQuit = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Fermer le widget" }
 $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mFeed)
@@ -572,6 +603,7 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mAsk)
 [void]$ctx.Items.Add($mVoice)
 [void]$ctx.Items.Add($mComp)
+[void]$ctx.Items.Add($mNet)
 [void]$ctx.Items.Add($mQuit)
 $spriteHost.ContextMenu = $ctx
 

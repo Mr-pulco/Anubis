@@ -34,6 +34,7 @@ type Server struct {
 	logHub      *telemetry.LogHub
 	agentRunner *agent.Runner
 	companion   *companion.Tracker
+	news        *companion.NewsFetcher
 	widget      *widgetProc
 	startedAt   time.Time
 	flags       engine.FeatureFlags
@@ -64,6 +65,7 @@ func New(
 		reclaimer: rec,
 		telemetry: tel,
 		companion: companion.NewTracker(),
+		news:      companion.NewNewsFetcher(),
 		widget:    newWidgetProc(),
 		startedAt: time.Now(),
 		flags:     flags,
@@ -104,6 +106,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/tts", s.handleTTS)
 	s.mux.HandleFunc("POST /v1/companion/tick", s.handleCompanionTick)
 	s.mux.HandleFunc("POST /v1/companion/widget", s.handleCompanionWidget)
+	s.mux.HandleFunc("GET /v1/companion/net", s.handleCompanionNet)
+	s.mux.HandleFunc("POST /v1/companion/net", s.handleCompanionNet)
 	s.mux.HandleFunc("GET /v1/agent/pending", s.handleAgentPending)
 	s.mux.HandleFunc("POST /v1/agent/approve", s.handleAgentApprove)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
@@ -995,6 +999,12 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		"Partage une courte réflexion un peu philosophique ou décalée sur le travail devant un écran, sans question.",
 	}
 	angle := angles[int(now.UnixNano()/1000)%len(angles)]
+	if s.news != nil && s.news.IsEnabled() && (force || (now.UnixNano()/1000)%3 == 0) {
+		if item, ok := s.news.PickHeadline(r.Context()); ok {
+			ctxParts = append(ctxParts, fmt.Sprintf("actu du jour [%s]='%s'", item.Source, item.Title))
+			angle = "Commente brièvement et naturellement cette actualité du jour comme un pote qui vient de la lire, sans poser de question."
+		}
+	}
 
 	userObs := fmt.Sprintf(
 		"Signaux PC : %s.%s\nStyle attendu : %s\n"+
@@ -1072,6 +1082,25 @@ func (s *Server) handleAgentApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	ok := s.agentRunner.ResolveApproval(req.ID, req.Allow)
 	writeJSON(w, http.StatusOK, map[string]any{"resolved": ok})
+}
+
+func (s *Server) handleCompanionNet(w http.ResponseWriter, r *http.Request) {
+	if s.news == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+		return
+	}
+	if r.Method == http.MethodPost {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.news.SetEnabled(req.Enabled)
+		log.Printf("[Companion][Net] accès actualités web = %v", req.Enabled)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.news.IsEnabled()})
 }
 
 func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {

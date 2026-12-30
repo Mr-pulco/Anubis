@@ -1273,11 +1273,13 @@
           <div class="hw-row" style="margin-top:4px;"><span class="hw-k">Pitch voix</span><span class="hw-v" id="voicePitchVal">+0Hz</span></div>
           <input id="voicePitchSlider" type="range" min="-30" max="30" step="2" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
           <label class="toggle" style="margin-top:8px; font-size:11px;"><input type="checkbox" id="chkSpeakChat" onchange="onSpeakChatChange()" /> Lire aussi les messages du chat</label>
+          <label class="toggle" style="margin-top:6px; font-size:11px;"><input type="checkbox" id="chkNetAccess" onchange="onNetAccessChange()" /> Accès Internet (Actus du jour)</label>
         </div>`;
       populateVoiceSelect();
       syncVoiceTuneUI();
       const chk = document.getElementById("chkSpeakChat");
       if (chk) chk.checked = speakChatReplies;
+      syncNetAccessUI();
     }
 
     function renderAgentTrace() {
@@ -1488,6 +1490,27 @@
       const chk = document.getElementById("chkSpeakChat");
       speakChatReplies = !!(chk && chk.checked);
       localStorage.setItem("anubis_speak_chat", speakChatReplies ? "1" : "0");
+    }
+
+    async function syncNetAccessUI() {
+      try {
+        const res = await fetch("/v1/companion/net");
+        const d = await res.json();
+        const chk = document.getElementById("chkNetAccess");
+        if (chk) chk.checked = !!d.enabled;
+      } catch (_) {}
+    }
+
+    async function onNetAccessChange() {
+      const chk = document.getElementById("chkNetAccess");
+      const enabled = !!(chk && chk.checked);
+      try {
+        await fetch("/v1/companion/net", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled })
+        });
+      } catch (_) {}
     }
 
     async function syncTTSConfigServer() {
