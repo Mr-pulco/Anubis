@@ -934,7 +934,7 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		voicePreset = s.presets.Active()
 	}
 	voicePreset.Thinking.ThinkingBudgetTokens = 0
-	voicePreset.Thinking.MaxOutputTokens = 72
+	voicePreset.Thinking.MaxOutputTokens = 110
 	voicePreset.Sampling.Temperature = 0.72
 	voicePreset.Sampling.TopP = 0.90
 
@@ -974,7 +974,7 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	toks := s.tokenizer.Encode(formatted)
 
 	s.telemetry.SetActive(true)
-	res, err := s.passeur.GenerateStream(r.Context(), toks, formatted, voicePreset, 72, nil)
+	res, err := s.passeur.GenerateStream(r.Context(), toks, formatted, voicePreset, 110, nil)
 	s.telemetry.SetActive(false)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": err.Error()})
