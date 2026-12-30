@@ -56,6 +56,8 @@ func New(
 	if modelName == "" {
 		modelName = "anubis-hybrid-moe"
 	}
+	nf := companion.NewNewsFetcher()
+	nf.SetStorePath(".anubis_data/news_sources.json")
 	s := &Server{
 		compactor: compactor,
 		tokenizer: tok,
@@ -65,7 +67,7 @@ func New(
 		reclaimer: rec,
 		telemetry: tel,
 		companion: companion.NewTracker(),
-		news:      companion.NewNewsFetcher(),
+		news:      nf,
 		widget:    newWidgetProc(),
 		startedAt: time.Now(),
 		flags:     flags,
@@ -1086,21 +1088,31 @@ func (s *Server) handleAgentApprove(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCompanionNet(w http.ResponseWriter, r *http.Request) {
 	if s.news == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "sources": []string{}})
 		return
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			Enabled bool `json:"enabled"`
+			Enabled *bool    `json:"enabled"`
+			Sources []string `json:"sources"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		s.news.SetEnabled(req.Enabled)
-		log.Printf("[Companion][Net] accès actualités web = %v", req.Enabled)
+		if req.Enabled != nil {
+			s.news.SetEnabled(*req.Enabled)
+			log.Printf("[Companion][Net] accès actualités web = %v", *req.Enabled)
+		}
+		if req.Sources != nil {
+			saved := s.news.SetSources(req.Sources)
+			log.Printf("[Companion][Net] %d sources configurées", len(saved))
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.news.IsEnabled()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": s.news.IsEnabled(),
+		"sources": s.news.Sources(),
+	})
 }
 
 func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {

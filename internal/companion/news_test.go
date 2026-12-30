@@ -18,6 +18,10 @@ func TestNewsFetcherDisabledByDefault(t *testing.T) {
 	if !nf.IsEnabled() {
 		t.Fatal("devrait être activé")
 	}
+	srcs := nf.SetSources([]string{"https://korben.info/feed", "ftp://invalide", "https://korben.info/feed"})
+	if len(srcs) != 1 || srcs[0] != "https://korben.info/feed" {
+		t.Fatalf("filtrage sources inattendu: %+v", srcs)
+	}
 }
 
 func TestNewsFetcherLiveOptional(t *testing.T) {

@@ -2,12 +2,15 @@ package companion
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"html"
 	"io"
 	"math/rand"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,20 +33,69 @@ type rssFeed struct {
 	} `xml:"channel"`
 }
 
+var defaultFeedURLs = []string{
+	"https://www.francetvinfo.fr/titres.rss",
+	"https://news.google.com/rss?hl=fr&gl=FR&ceid=FR:fr",
+	"https://www.numerama.com/feed/",
+}
+
 // NewsFetcher récupère les actualités récentes en français via RSS (avec cache 20 min).
 type NewsFetcher struct {
-	mu       sync.Mutex
-	enabled  bool
-	cachedAt time.Time
-	items    []NewsItem
-	client   *http.Client
-	rng      *rand.Rand
+	mu        sync.Mutex
+	enabled   bool
+	sources   []string
+	storePath string
+	cachedAt  time.Time
+	items     []NewsItem
+	client    *http.Client
+	rng       *rand.Rand
 }
 
 func NewNewsFetcher() *NewsFetcher {
+	srcs := make([]string, len(defaultFeedURLs))
+	copy(srcs, defaultFeedURLs)
 	return &NewsFetcher{
-		client: &http.Client{Timeout: 5 * time.Second},
-		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
+		sources: srcs,
+		client:  &http.Client{Timeout: 5 * time.Second},
+		rng:     rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+}
+
+// SetStorePath configure un fichier JSON pour persister les sources RSS entre redémarrages.
+func (n *NewsFetcher) SetStorePath(path string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.storePath = path
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var saved struct {
+		Enabled *bool    `json:"enabled"`
+		Sources []string `json:"sources"`
+	}
+	if err := json.Unmarshal(b, &saved); err != nil {
+		return
+	}
+	if saved.Enabled != nil {
+		n.enabled = *saved.Enabled
+	}
+	if len(saved.Sources) > 0 {
+		n.sources = saved.Sources
+	}
+}
+
+func (n *NewsFetcher) saveLocked() {
+	if n.storePath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(n.storePath), 0o755)
+	b, err := json.MarshalIndent(map[string]any{
+		"enabled": n.enabled,
+		"sources": n.sources,
+	}, "", "  ")
+	if err == nil {
+		_ = os.WriteFile(n.storePath, b, 0o644)
 	}
 }
 
@@ -51,12 +103,54 @@ func (n *NewsFetcher) SetEnabled(on bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.enabled = on
+	n.saveLocked()
 }
 
 func (n *NewsFetcher) IsEnabled() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.enabled
+}
+
+// Sources retourne la liste des URLs RSS configurées.
+func (n *NewsFetcher) Sources() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]string, len(n.sources))
+	copy(out, n.sources)
+	return out
+}
+
+// SetSources met à jour la liste des URLs RSS (http/https uniquement) et vide le cache.
+func (n *NewsFetcher) SetSources(urls []string) []string {
+	var clean []string
+	seen := make(map[string]bool)
+	for _, raw := range urls {
+		u := strings.TrimSpace(raw)
+		if u == "" || seen[u] {
+			continue
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			continue
+		}
+		seen[u] = true
+		clean = append(clean, u)
+		if len(clean) >= 20 {
+			break
+		}
+	}
+	if len(clean) == 0 {
+		clean = append(clean, defaultFeedURLs...)
+	}
+
+	n.mu.Lock()
+	n.sources = clean
+	n.cachedAt = time.Time{}
+	n.items = nil
+	n.saveLocked()
+	n.mu.Unlock()
+	return clean
 }
 
 // PickHeadline retourne une actualité récente si l'accès Internet est activé.
@@ -95,11 +189,7 @@ func (n *NewsFetcher) PickHeadline(ctx context.Context) (NewsItem, bool) {
 }
 
 func (n *NewsFetcher) fetchFeeds(ctx context.Context) []NewsItem {
-	urls := []string{
-		"https://www.francetvinfo.fr/titres.rss",
-		"https://news.google.com/rss?hl=fr&gl=FR&ceid=FR:fr",
-		"https://www.numerama.com/feed/",
-	}
+	urls := n.Sources()
 	var out []NewsItem
 	for _, u := range urls {
 		items := n.fetchOneRSS(ctx, u, 5)

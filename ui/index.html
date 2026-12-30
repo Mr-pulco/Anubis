@@ -1274,6 +1274,9 @@
           <input id="voicePitchSlider" type="range" min="-30" max="30" step="2" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
           <label class="toggle" style="margin-top:8px; font-size:11px;"><input type="checkbox" id="chkSpeakChat" onchange="onSpeakChatChange()" /> Lire aussi les messages du chat</label>
           <label class="toggle" style="margin-top:6px; font-size:11px;"><input type="checkbox" id="chkNetAccess" onchange="onNetAccessChange()" /> Accès Internet (Actus du jour)</label>
+          <div class="hw-row" style="margin-top:8px;"><span class="hw-k">Sites / Flux RSS</span><span class="hw-v" id="netSourcesStatus"></span></div>
+          <textarea id="netSourcesInput" rows="4" placeholder="Une URL RSS par ligne (ex: https://korben.info/feed)" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 7px; font-family:var(--mono); font-size:10.5px; resize:vertical;"></textarea>
+          <button class="btn btn-subtle" style="margin-top:4px; align-self:flex-end;" onclick="saveNetSources()">Enregistrer sites</button>
         </div>`;
       populateVoiceSelect();
       syncVoiceTuneUI();
@@ -1498,6 +1501,8 @@
         const d = await res.json();
         const chk = document.getElementById("chkNetAccess");
         if (chk) chk.checked = !!d.enabled;
+        const box = document.getElementById("netSourcesInput");
+        if (box && Array.isArray(d.sources)) box.value = d.sources.join("\n");
       } catch (_) {}
     }
 
@@ -1510,6 +1515,26 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ enabled })
         });
+      } catch (_) {}
+    }
+
+    async function saveNetSources() {
+      const box = document.getElementById("netSourcesInput");
+      const st = document.getElementById("netSourcesStatus");
+      if (!box) return;
+      const sources = box.value.split("\n").map(s => s.trim()).filter(Boolean);
+      try {
+        const res = await fetch("/v1/companion/net", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sources })
+        });
+        const d = await res.json();
+        if (Array.isArray(d.sources)) box.value = d.sources.join("\n");
+        if (st) {
+          st.textContent = `${(d.sources || []).length} actifs`;
+          setTimeout(() => st.textContent = "", 2000);
+        }
       } catch (_) {}
     }
 
