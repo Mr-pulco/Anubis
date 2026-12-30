@@ -550,7 +550,7 @@
           <button class="theme-btn" data-set-theme="zinc-dark">Neutre</button>
           <button class="theme-btn" data-set-theme="mist-light">Clair</button>
         </div>
-        <button class="icon-btn" onclick="launchDesktopWidget(event)" title="Afficher/relancer le widget Anubis sur le bureau Windows">Widget PC</button>
+        <button class="icon-btn" id="btnWidgetPC" onclick="launchDesktopWidget(event)" title="Afficher ou fermer le widget Anubis sur le bureau Windows">Widget PC</button>
         <button id="btnInspector" class="icon-btn active" onclick="toggleInspector()">Inspecteur</button>
       </div>
     </header>
@@ -1752,7 +1752,13 @@
     async function launchDesktopWidget(e) {
       if (e) e.stopPropagation();
       try {
-        await fetch("/v1/companion/widget", { method: "POST" });
+        const res = await fetch("/v1/companion/widget", { method: "POST" });
+        const data = await res.json();
+        const btn = document.getElementById("btnWidgetPC");
+        if (btn && typeof data.running === "boolean") {
+          btn.style.borderColor = data.running ? "var(--accent)" : "";
+          btn.style.color = data.running ? "var(--accent)" : "";
+        }
       } catch (_) {}
     }
 

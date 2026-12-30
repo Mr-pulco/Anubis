@@ -51,15 +51,29 @@ func (w *widgetProc) Launch(baseURL string) error {
 		return err
 	}
 	w.cmd = cmd
-	go func(c *exec.Cmd) { _ = c.Wait() }(cmd)
+	go func(c *exec.Cmd) {
+		_ = c.Wait()
+		w.mu.Lock()
+		if w.cmd == c {
+			w.cmd = nil
+		}
+		w.mu.Unlock()
+	}(cmd)
 	return nil
+}
+
+func (w *widgetProc) IsRunning() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cmd != nil
 }
 
 func (w *widgetProc) Close() {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.cmd != nil && w.cmd.Process != nil && w.cmd.ProcessState == nil {
-		_ = w.cmd.Process.Kill()
-	}
+	c := w.cmd
 	w.cmd = nil
+	w.mu.Unlock()
+	if c != nil && c.Process != nil {
+		_ = c.Process.Kill()
+	}
 }

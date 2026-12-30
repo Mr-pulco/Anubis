@@ -1132,6 +1132,11 @@ func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "widget indisponible"})
 		return
 	}
+	if s.widget.IsRunning() {
+		s.widget.Close()
+		writeJSON(w, http.StatusOK, map[string]any{"status": "closed", "running": false})
+		return
+	}
 	baseURL := "http://" + r.Host
 	if r.Host == "" {
 		baseURL = "http://127.0.0.1:8080"
@@ -1140,7 +1145,7 @@ func (s *Server) handleCompanionWidget(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "launched"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "launched", "running": true})
 }
 
 func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
