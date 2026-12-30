@@ -35,6 +35,7 @@ type Server struct {
 	agentRunner *agent.Runner
 	companion   *companion.Tracker
 	widget      *widgetProc
+	startedAt   time.Time
 	flags       engine.FeatureFlags
 	modelName   string
 	mux         *http.ServeMux
@@ -64,6 +65,7 @@ func New(
 		telemetry: tel,
 		companion: companion.NewTracker(),
 		widget:    newWidgetProc(),
+		startedAt: time.Now(),
 		flags:     flags,
 		modelName: modelName,
 		mux:       http.NewServeMux(),
@@ -920,7 +922,8 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	force := r.URL.Query().Get("force") == "1"
-	app, title := companion.ObserveForeground()
+	ctxSnap := companion.ObserveContext()
+	app, title := ctxSnap.App, ctxSnap.Title
 	snap := s.telemetry.Snapshot()
 
 	react, reason := s.companion.ShouldReact(app, title, snap.GPUTempC, snap.CPUTempC, force)
@@ -935,8 +938,8 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 	}
 	voicePreset.Thinking.ThinkingBudgetTokens = 0
 	voicePreset.Thinking.MaxOutputTokens = 110
-	voicePreset.Sampling.Temperature = 0.78
-	voicePreset.Sampling.TopP = 0.90
+	voicePreset.Sampling.Temperature = 0.80
+	voicePreset.Sampling.TopP = 0.92
 
 	recent := s.companion.RecentComments()
 	avoidStr := ""
@@ -946,28 +949,58 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		avoidStr = "\nNe répète pas ces remarques déjà dites : " + strings.Join(recent, " | ")
 	}
 
-	angles := []string{
-		"Fais une simple observation posée ou amusée sur sa fenêtre actuelle, en une affirmation sans question.",
-		"Donne un petit conseil pratique ou une astuce directe et utile, sur un ton calme et sérieux, sans blague ni question.",
-		"Fais une remarque complice et détendue sur l'heure qu'il est ou le rythme de la session, sans poser de question.",
-		"Lance une courte boutade ou un trait d'esprit léger en une phrase affirmative.",
-		"Montre-toi curieux et pose une vraie question courte et naturelle sur ce qu'il fait.",
-		"Fais un commentaire sobre, chaleureux et encourageant sur ce qu'il est en train de faire, sans sarcasme ni question.",
-		"Partage une pensée brève ou un constat un peu décalé lié à son activité, sans poser de question.",
-		"Réagis brièvement avec un humour pince-sans-rire, en une affirmation nette.",
+	now := time.Now()
+	hr := now.Hour()
+	period := "soirée"
+	switch {
+	case hr >= 5 && hr < 12:
+		period = "matin"
+	case hr >= 12 && hr < 14:
+		period = "midi"
+	case hr >= 14 && hr < 18:
+		period = "après-midi"
+	case hr >= 23 || hr < 5:
+		period = "tard dans la nuit"
 	}
-	angle := angles[int(time.Now().UnixNano()/1000)%len(angles)]
+	sessionMins := int(now.Sub(s.startedAt).Minutes())
 
-	ctxInfo := fmt.Sprintf("Heure=%s, application='%s', fenêtre='%s'", time.Now().Format("15h04"), app, title)
-	if reason == "alerte thermique" {
-		ctxInfo += fmt.Sprintf(" (alerte : processeur à %.0f°C, carte graphique à %.0f°C)", snap.CPUTempC, snap.GPUTempC)
+	var ctxParts []string
+	ctxParts = append(ctxParts, fmt.Sprintf("Moment=%s (%s), session=%d min", period, now.Format("15h04"), sessionMins))
+	if app != "" {
+		ctxParts = append(ctxParts, fmt.Sprintf("fenêtre active='%s' (%s)", title, app))
 	}
+	if len(ctxSnap.BackgroundApps) > 0 {
+		ctxParts = append(ctxParts, "en arrière-plan="+strings.Join(ctxSnap.BackgroundApps, ", "))
+	}
+	if ctxSnap.IdleSeconds >= 90 {
+		ctxParts = append(ctxParts, fmt.Sprintf("clavier/souris inactifs depuis %d s (lecture ou pause)", ctxSnap.IdleSeconds))
+	}
+	if ctxSnap.OnBattery && ctxSnap.BatteryPct >= 0 {
+		ctxParts = append(ctxParts, fmt.Sprintf("sur batterie (%d%%)", ctxSnap.BatteryPct))
+	}
+	if reason == "alerte thermique" {
+		ctxParts = append(ctxParts, fmt.Sprintf("ALERTE TEMPÉRATURE: CPU=%.0f°C GPU=%.0f°C", snap.CPUTempC, snap.GPUTempC))
+	}
+
+	angles := []string{
+		"Réagis brièvement à ce qu'il fait dans sa fenêtre active, en une affirmation posée sans question.",
+		"Mentionne discrètement une des applications en arrière-plan (musique, navigateur, chat, etc.) avec humour ou complicité, sans question.",
+		"Fais une remarque naturelle sur le moment de la journée ou la durée de la session (conseil pause, café, eau ou rythme), sans blague lourde.",
+		"Si l'utilisateur est inactif, réagis comme s'il lisait ou rêvassait ; sinon, donne un mini conseil pratique et direct.",
+		"Dis une pensée spontanée d'ami (cinéma, musique, café, météo mentale, petite anecdote) SANS parler de son écran ni poser de question.",
+		"Lance une courte boutade ou remarque pince-sans-rire sur son activité actuelle, en une phrase affirmative.",
+		"Montre-toi curieux et pose une vraie question courte et naturelle sur son projet ou sa session.",
+		"Fais un commentaire sobre, chaleureux et encourageant sur son avancée, sans sarcasme ni question.",
+		"Si le PC est sur batterie, glisse un mot dessus ; sinon commente le contraste entre ses différentes applis ouvertes.",
+		"Partage une courte réflexion un peu philosophique ou décalée sur le travail devant un écran, sans question.",
+	}
+	angle := angles[int(now.UnixNano()/1000)%len(angles)]
 
 	userObs := fmt.Sprintf(
-		"Contexte : %s.%s\nStyle attendu pour cette intervention : %s\n"+
-			"Fais un seul commentaire spontané (1 à 2 phrases très courtes, max 24 mots), familier et naturel. "+
+		"Signaux PC : %s.%s\nStyle attendu : %s\n"+
+			"Fais un seul commentaire spontané (1 à 2 phrases courtes, max 24 mots), familier et naturel. "+
 			"Ne finis PAS par une question sauf si le style demandé le précise. NE PARLE PAS de température, processeur, carte graphique ou PowerShell (sauf alerte critique). Français pur, sans guillemets.",
-		ctxInfo, avoidStr, angle,
+		strings.Join(ctxParts, " | "), avoidStr, angle,
 	)
 	msgs := []balance.Message{
 		{Role: "system", Content: voicePreset.SystemPrompt},
