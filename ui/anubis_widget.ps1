@@ -563,6 +563,171 @@ $spriteHost.Add_MouseLeftButtonDown({
     }
 })
 
+# Zone d'exclusion (le widget ne peut pas s'y deplacer)
+$script:zoneFile = Join-Path $env:TEMP "anubis_widget_zone.json"
+$script:exclZone = $null
+
+function Save-ExclusionZone {
+    if ($script:exclZone -eq $null) {
+        if (Test-Path $script:zoneFile) { Remove-Item $script:zoneFile -Force -ErrorAction SilentlyContinue }
+        return
+    }
+    try {
+        $script:exclZone | ConvertTo-Json -Compress | Set-Content -Path $script:zoneFile -Encoding UTF8
+    } catch {}
+}
+
+function Load-ExclusionZone {
+    if (-not (Test-Path $script:zoneFile)) { return }
+    try {
+        $d = Get-Content -Path $script:zoneFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($d -and $d.Right -gt $d.Left -and $d.Bottom -gt $d.Top) {
+            $script:exclZone = @{
+                Left   = [double]$d.Left
+                Top    = [double]$d.Top
+                Right  = [double]$d.Right
+                Bottom = [double]$d.Bottom
+            }
+        }
+    } catch {}
+}
+
+function Test-InExclusionZone([double]$winL, [double]$winT) {
+    if ($script:exclZone -eq $null) { return $false }
+    $w = [Math]::Max(134.0, [double]$win.ActualWidth)
+    $h = [Math]::Max(162.0, [double]$win.ActualHeight)
+    $wR = $winL + $w
+    $wB = $winT + $h
+    $z = $script:exclZone
+    return ($wR -gt $z.Left -and $winL -lt $z.Right -and $wB -gt $z.Top -and $winT -lt $z.Bottom)
+}
+
+function Push-OutOfExclusionZone {
+    if (-not (Test-InExclusionZone $win.Left $win.Top)) { return }
+    $z = $script:exclZone
+    $w = [Math]::Max(134.0, [double]$win.ActualWidth)
+    $h = [Math]::Max(162.0, [double]$win.ActualHeight)
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    $cands = @(
+        @{ L = $z.Left - $w - 8; T = $win.Top },
+        @{ L = $z.Right + 8;     T = $win.Top },
+        @{ L = $win.Left;        T = $z.Top - $h - 8 },
+        @{ L = $win.Left;        T = $z.Bottom + 8 }
+    )
+    $best = $null
+    $bestDist = [double]::MaxValue
+    foreach ($c in $cands) {
+        $cl = [Math]::Min([Math]::Max($wa.Left + 8, $c.L), [Math]::Max($wa.Left + 8, $wa.Right - $w - 8))
+        $ct = [Math]::Min([Math]::Max($wa.Top + 8, $c.T),  [Math]::Max($wa.Top + 8, $wa.Bottom - $h - 8))
+        if (-not (Test-InExclusionZone $cl $ct)) {
+            $d = [Math]::Abs($cl - $win.Left) + [Math]::Abs($ct - $win.Top)
+            if ($d -lt $bestDist) { $bestDist = $d; $best = @{ L = $cl; T = $ct } }
+        }
+    }
+    if ($best -ne $null) {
+        $win.Left = $best.L
+        $win.Top  = $best.T
+    }
+    $script:targetLeft = $null
+    $script:targetTop  = $null
+}
+
+function Start-ZoneSelector {
+    $ov = New-Object System.Windows.Window
+    $ov.WindowStyle = [System.Windows.WindowStyle]::None
+    $ov.AllowsTransparency = $true
+    $ov.Topmost = $true
+    $ov.ShowInTaskbar = $false
+    $ov.Left   = [System.Windows.SystemParameters]::VirtualScreenLeft
+    $ov.Top    = [System.Windows.SystemParameters]::VirtualScreenTop
+    $ov.Width  = [System.Windows.SystemParameters]::VirtualScreenWidth
+    $ov.Height = [System.Windows.SystemParameters]::VirtualScreenHeight
+    $ov.Background = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#28000000")
+    $ov.Cursor = [System.Windows.Input.Cursors]::Cross
+
+    $cv = New-Object System.Windows.Controls.Canvas
+    $hint = New-Object System.Windows.Controls.Border
+    $hint.Background = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#EB161922")
+    $hint.BorderBrush = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#FFD4A843")
+    $hint.BorderThickness = New-Object System.Windows.Thickness(1.5)
+    $hint.CornerRadius = New-Object System.Windows.CornerRadius(8)
+    $hint.Padding = New-Object System.Windows.Thickness(12, 6, 12, 6)
+    $hintTxt = New-Object System.Windows.Controls.TextBlock
+    $hintTxt.Text = "Clique-glisse pour tracer la zone interdite au widget (Echap ou clic droit pour annuler)"
+    $hintTxt.Foreground = [System.Windows.Media.Brushes]::White
+    $hintTxt.FontFamily = New-Object System.Windows.Media.FontFamily("Segoe UI")
+    $hintTxt.FontSize = 13
+    $hint.Child = $hintTxt
+    [System.Windows.Controls.Canvas]::SetLeft($hint, [Math]::Max(20, ($ov.Width - 520) / 2))
+    [System.Windows.Controls.Canvas]::SetTop($hint, 24)
+    [void]$cv.Children.Add($hint)
+
+    $rect = New-Object System.Windows.Shapes.Rectangle
+    $rect.Stroke = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#FFEF4444")
+    $rect.StrokeThickness = 2.0
+    $rect.Fill = (New-Object System.Windows.Media.BrushConverter).ConvertFromString("#38EF4444")
+    $rect.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$cv.Children.Add($rect)
+
+    $ov.Content = $cv
+    $dragStart = $null
+
+    $ov.Add_MouseLeftButtonDown({
+        param($s, $e)
+        $dragStart = $e.GetPosition($cv)
+        [System.Windows.Controls.Canvas]::SetLeft($rect, $dragStart.X)
+        [System.Windows.Controls.Canvas]::SetTop($rect, $dragStart.Y)
+        $rect.Width = 0
+        $rect.Height = 0
+        $rect.Visibility = [System.Windows.Visibility]::Visible
+        $cv.CaptureMouse() | Out-Null
+    })
+    $ov.Add_MouseMove({
+        param($s, $e)
+        if ($dragStart -eq $null) { return }
+        $p = $e.GetPosition($cv)
+        $x = [Math]::Min($dragStart.X, $p.X)
+        $y = [Math]::Min($dragStart.Y, $p.Y)
+        $w = [Math]::Abs($p.X - $dragStart.X)
+        $h = [Math]::Abs($p.Y - $dragStart.Y)
+        [System.Windows.Controls.Canvas]::SetLeft($rect, $x)
+        [System.Windows.Controls.Canvas]::SetTop($rect, $y)
+        $rect.Width = $w
+        $rect.Height = $h
+    })
+    $ov.Add_MouseLeftButtonUp({
+        param($s, $e)
+        if ($dragStart -eq $null) { return }
+        $cv.ReleaseMouseCapture()
+        $p = $e.GetPosition($cv)
+        $x = [Math]::Min($dragStart.X, $p.X) + $ov.Left
+        $y = [Math]::Min($dragStart.Y, $p.Y) + $ov.Top
+        $w = [Math]::Abs($p.X - $dragStart.X)
+        $h = [Math]::Abs($p.Y - $dragStart.Y)
+        $dragStart = $null
+        $ov.Close()
+        if ($w -ge 20 -and $h -ge 20) {
+            $script:exclZone = @{
+                Left   = $x
+                Top    = $y
+                Right  = $x + $w
+                Bottom = $y + $h
+            }
+            Save-ExclusionZone
+            Push-OutOfExclusionZone
+            Show-Bubble "Zone interdite enregistree. Je n'irai plus la." 4
+        }
+    })
+    $ov.Add_MouseRightButtonDown({ $ov.Close() })
+    $ov.Add_KeyDown({
+        param($s, $e)
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $ov.Close() }
+    })
+    $ov.ShowDialog() | Out-Null
+}
+
+Load-ExclusionZone
+
 # Menu contextuel clic droit
 $ctx = New-Object System.Windows.Controls.ContextMenu
 $mFeed = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Donner une ame a manger" }
@@ -612,6 +777,17 @@ return $out
         }
     }
 })
+$mExclSet = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Definir zone interdite (glisser)" }
+$mExclSet.Add_Click({ Start-ZoneSelector })
+$mExclClear = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Annuler zone interdite" }
+$mExclClear.Add_Click({
+    $script:exclZone = $null
+    Save-ExclusionZone
+    Show-Bubble "Zone interdite annulee." 3
+})
+$ctx.Add_Opened({
+    $mExclClear.IsEnabled = ($script:exclZone -ne $null)
+})
 $mQuit = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Fermer le widget" }
 $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mFeed)
@@ -620,6 +796,10 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mVoice)
 [void]$ctx.Items.Add($mComp)
 [void]$ctx.Items.Add($mNet)
+[void]$ctx.Items.Add((New-Object System.Windows.Controls.Separator))
+[void]$ctx.Items.Add($mExclSet)
+[void]$ctx.Items.Add($mExclClear)
+[void]$ctx.Items.Add((New-Object System.Windows.Controls.Separator))
 [void]$ctx.Items.Add($mQuit)
 $spriteHost.ContextMenu = $ctx
 
@@ -646,17 +826,25 @@ $animTimer.Add_Tick({
             $isWalking = $false
         } else {
             $step = 5.5
-            $win.Left += ($dx / $dist) * $step
-            $win.Top  += ($dy / $dist) * $step
-            if ($dx -lt -1) { $spriteFlip.ScaleX = -1 } elseif ($dx -gt 1) { $spriteFlip.ScaleX = 1 }
-            $swing = [Math]::Sin($script:animPhase * 1.4)
-            $legLeftRot.Angle  =  $swing * 22.0
-            $legRightRot.Angle = -$swing * 22.0
-            $armFrontRot.Angle =  $swing * 18.0
-            $armBackRot.Angle  = -$swing * 18.0
-            $headRot.Angle     =  $swing * 3.0
-            $headBob.Y         = -[Math]::Abs($swing) * 1.8
-            $spriteBounce.Y    = -[Math]::Abs($swing) * 4.0
+            $nextL = $win.Left + ($dx / $dist) * $step
+            $nextT = $win.Top  + ($dy / $dist) * $step
+            if (Test-InExclusionZone $nextL $nextT) {
+                $script:targetLeft = $null
+                $script:targetTop  = $null
+                $isWalking = $false
+            } else {
+                $win.Left = $nextL
+                $win.Top  = $nextT
+                if ($dx -lt -1) { $spriteFlip.ScaleX = -1 } elseif ($dx -gt 1) { $spriteFlip.ScaleX = 1 }
+                $swing = [Math]::Sin($script:animPhase * 1.4)
+                $legLeftRot.Angle  =  $swing * 22.0
+                $legRightRot.Angle = -$swing * 22.0
+                $armFrontRot.Angle =  $swing * 18.0
+                $armBackRot.Angle  = -$swing * 18.0
+                $headRot.Angle     =  $swing * 3.0
+                $headBob.Y         = -[Math]::Abs($swing) * 1.8
+                $spriteBounce.Y    = -[Math]::Abs($swing) * 4.0
+            }
         }
     }
     if (-not $isWalking) {
@@ -741,12 +929,21 @@ $roamTimer.Add_Tick({
     $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next(9, 20))
     if ($script:dragging -or $promptBox.Visibility -eq [System.Windows.Visibility]::Visible) { return }
     $wa = [System.Windows.SystemParameters]::WorkArea
-    $nx = $win.Left + $script:rng.Next(-240, 241)
-    $ny = $win.Top  + $script:rng.Next(-120, 121)
     $maxX = [Math]::Max($wa.Left + 20, $wa.Right - 220)
     $maxY = [Math]::Max($wa.Top + 40, $wa.Bottom - 200)
-    $script:targetLeft = [Math]::Min($maxX, [Math]::Max($wa.Left + 20, $nx))
-    $script:targetTop  = [Math]::Min($maxY, [Math]::Max($wa.Top + 40, $ny))
+    for ($try = 0; $try -lt 12; $try++) {
+        $nx = $win.Left + $script:rng.Next(-240, 241)
+        $ny = $win.Top  + $script:rng.Next(-120, 121)
+        $tx = [Math]::Min($maxX, [Math]::Max($wa.Left + 20, $nx))
+        $ty = [Math]::Min($maxY, [Math]::Max($wa.Top + 40, $ny))
+        $midX = ($win.Left + $tx) / 2.0
+        $midY = ($win.Top + $ty) / 2.0
+        if (-not (Test-InExclusionZone $tx $ty) -and -not (Test-InExclusionZone $midX $midY)) {
+            $script:targetLeft = $tx
+            $script:targetTop  = $ty
+            break
+        }
+    }
 })
 $roamTimer.Start()
 
