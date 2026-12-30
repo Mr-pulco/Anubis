@@ -1026,6 +1026,16 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		"Partage une courte réflexion un peu philosophique ou décalée sur le travail devant un écran, sans question.",
 	}
 	angle := angles[int(now.UnixNano()/1000)%len(angles)]
+	switch r.URL.Query().Get("skin") {
+	case "cyber":
+		angle += " Style: jargon tech/cyber vif et moderne."
+	case "ombre":
+		angle += " Style: mystérieux, calme et énigmatique comme un spectre."
+	case "solaire":
+		angle += " Style: royal, majestueux et un brin théâtral comme un pharaon solaire."
+	case "momie":
+		angle += " Style: vieille momie un peu grognon et fatiguée, mais attachante."
+	}
 	if hasNewVid {
 		ctxParts = append(ctxParts, fmt.Sprintf("nouvelle vidéo YouTube : chaîne='%s', titre='%s'", newVid.Author, newVid.Title))
 		angle = fmt.Sprintf("Annonce tout de suite et naturellement que %s vient de sortir une nouvelle vidéo intitulée '%s', avec un mini commentaire spontané, sans poser de question.", newVid.Author, newVid.Title)

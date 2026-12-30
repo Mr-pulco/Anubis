@@ -206,6 +206,108 @@ $jawOffset    = $win.FindName("JawOffset")
 $eye          = $win.FindName("AnubisEye")
 $soulOrb      = $win.FindName("SoulOrb")
 $soulPos      = $win.FindName("SoulPos")
+$anubisCanvas = $win.FindName("AnubisCanvas")
+
+function Get-AllRectangles($parent) {
+    $list = @()
+    if ($parent -is [System.Windows.Shapes.Rectangle]) {
+        $list += $parent
+    } elseif ($parent -is [System.Windows.Controls.Panel]) {
+        foreach ($ch in $parent.Children) {
+            $list += Get-AllRectangles $ch
+        }
+    }
+    return $list
+}
+
+$script:spriteRects = Get-AllRectangles $anubisCanvas
+foreach ($r in $script:spriteRects) {
+    if ($r.Name -ne "AnubisEye" -and $r.Fill -is [System.Windows.Media.SolidColorBrush]) {
+        $r.Tag = $r.Fill.Color.ToString()
+    }
+}
+
+$script:skinDefs = @{
+    "classique" = @{
+        Name = "Classique (Or & Lapis)"; WalkMul = 1.0; RoamMul = 1.0; CommentMul = 1.0; Stride = "normal"
+        Eye = "#FBBF24"; Accent = "#FFD4A843"; Opacity = 1.0; Tone = ""
+        Map = @{}
+    }
+    "cyber" = @{
+        Name = "Cyber (Neon Cyan)"; WalkMul = 1.45; RoamMul = 0.72; CommentMul = 0.80; Stride = "brisk"
+        Eye = "#38BDF8"; Accent = "#FF38BDF8"; Opacity = 1.0
+        Tone = "Adopte un ton cyber-hacker vif, moderne et un peu nerveux."
+        Map = @{
+            "#FF2D3648" = "#FF0F172A"; "#FF364156" = "#FF1E293B"; "#FF242C3B" = "#FF090D16"
+            "#FF52607A" = "#FF334155"; "#FF64748B" = "#FF475569"; "#FF3B475E" = "#FF1E293B"
+            "#FF4B5975" = "#FF334155"; "#FF475569" = "#FF1E293B"
+            "#FFEAB308" = "#FF22D3EE"; "#FFD4A843" = "#FF06B6D4"; "#FFB45309" = "#FF0E7490"
+            "#FF1D4ED8" = "#FF0284C7"; "#FF1E40AF" = "#FF0369A1"
+            "#FFF1F5F9" = "#FF1E293B"; "#FF94A3B8" = "#FF334155"
+            "#FFEF4444" = "#FF22D3EE"
+        }
+    }
+    "ombre" = @{
+        Name = "Spectre (Pourpre)"; WalkMul = 0.65; RoamMul = 1.35; CommentMul = 1.30; Stride = "float"
+        Eye = "#C084FC"; Accent = "#FFC084FC"; Opacity = 0.86
+        Tone = "Adopte un ton mysterieux, calme et enigmatique de gardien des ombres."
+        Map = @{
+            "#FF2D3648" = "#FF09090B"; "#FF364156" = "#FF18181B"; "#FF242C3B" = "#FF050507"
+            "#FF52607A" = "#FF27272A"; "#FF64748B" = "#FF3F3F46"; "#FF3B475E" = "#FF18181B"
+            "#FFEAB308" = "#FFC084FC"; "#FFD4A843" = "#FFA855F7"; "#FFB45309" = "#FF7E22CE"
+            "#FF1D4ED8" = "#FF581C87"; "#FF1E40AF" = "#FF3B0764"
+            "#FFF1F5F9" = "#FF27272A"; "#FF94A3B8" = "#FF3F3F46"
+            "#FF38BDF8" = "#FFE879F9"; "#FFEF4444" = "#FFA855F7"
+        }
+    }
+    "solaire" = @{
+        Name = "Re Solaire (Or & Rubis)"; WalkMul = 0.88; RoamMul = 1.0; CommentMul = 0.85; Stride = "royal"
+        Eye = "#F87171"; Accent = "#FFF59E0B"; Opacity = 1.0
+        Tone = "Adopte un ton royal, majestueux et un brin theatral comme un pharaon solaire."
+        Map = @{
+            "#FF2D3648" = "#FF78350F"; "#FF364156" = "#FF92400E"; "#FF242C3B" = "#FF451A03"
+            "#FF52607A" = "#FFB45309"; "#FF64748B" = "#FFD97706"; "#FF3B475E" = "#FF92400E"
+            "#FF4B5975" = "#FFB45309"; "#FF475569" = "#FF78350F"
+            "#FFEAB308" = "#FFFACC15"; "#FFD4A843" = "#FFFDE047"; "#FFB45309" = "#FFCA8A04"
+            "#FF1D4ED8" = "#FFDC2626"; "#FF1E40AF" = "#FF991B1B"
+            "#FFF1F5F9" = "#FFFEF3C7"; "#FF94A3B8" = "#FFFDE68A"
+            "#FF38BDF8" = "#FFF87171"
+        }
+    }
+    "momie" = @{
+        Name = "Momie (Lin & Emeraude)"; WalkMul = 0.68; RoamMul = 1.25; CommentMul = 1.15; Stride = "limp"
+        Eye = "#4ADE80"; Accent = "#FF4ADE80"; Opacity = 1.0
+        Tone = "Adopte un ton de vieille momie ronchon mais attachante, un peu fatiguee."
+        Map = @{
+            "#FF2D3648" = "#FFD6D3D1"; "#FF364156" = "#FFA8A29E"; "#FF242C3B" = "#FF78716C"
+            "#FF52607A" = "#FF78716C"; "#FF64748B" = "#FFA8A29E"; "#FF3B475E" = "#FFE7E5E4"
+            "#FF4B5975" = "#FFA8A29E"; "#FF475569" = "#FFA8A29E"
+            "#FFEAB308" = "#FF10B981"; "#FFD4A843" = "#FF34D399"; "#FFB45309" = "#FF047857"
+            "#FF1D4ED8" = "#FF059669"; "#FF1E40AF" = "#FF065F46"
+            "#FFF1F5F9" = "#FFE7E5E4"; "#FF94A3B8" = "#FFA8A29E"
+            "#FF38BDF8" = "#FF4ADE80"; "#FFEF4444" = "#FF10B981"
+        }
+    }
+}
+$script:skinMeta = $script:skinDefs["classique"]
+
+function Apply-Skin([string]$skinId, [bool]$syncThemeColors = $false) {
+    if (-not $script:skinDefs.ContainsKey($skinId)) { $skinId = "classique" }
+    $def = $script:skinDefs[$skinId]
+    $script:skinMeta = $def
+    $bc = New-Object System.Windows.Media.BrushConverter
+    foreach ($r in $script:spriteRects) {
+        if ($r.Name -eq "AnubisEye" -or -not $r.Tag) { continue }
+        $orig = [string]$r.Tag
+        $target = if ($def.Map.ContainsKey($orig)) { [string]$def.Map[$orig] } else { $orig }
+        try { $r.Fill = $bc.ConvertFromString($target) } catch {}
+    }
+    if ($syncThemeColors) {
+        $script:cfg.eyeColor = [string]$def.Eye
+        $script:cfg.bubbleAccent = [string]$def.Accent
+        $script:cfg.opacity = [double]$def.Opacity
+    }
+}
 
 $workArea = [System.Windows.SystemParameters]::WorkArea
 $win.Left = $workArea.Right - 220
@@ -226,6 +328,7 @@ $script:eatingSoul = $false
 
 $script:cfgFile = Join-Path $env:TEMP "anubis_widget_cfg.json"
 $script:cfg = @{
+    skin              = "classique"
     staticMode        = $false
     walkSpeed         = 5.5
     roamInterval      = 14
@@ -259,6 +362,7 @@ function Save-WidgetConfig {
 }
 
 function Apply-WidgetConfig {
+    Apply-Skin ([string]$script:cfg.skin) $false
     $win.Topmost = [bool]$script:cfg.topmost
     $op = [Math]::Min(1.0, [Math]::Max(0.35, [double]$script:cfg.opacity))
     $win.Opacity = $op
@@ -408,8 +512,8 @@ function Invoke-CompanionTick([bool]$force) {
     if (-not $force -and (-not $script:companionOn -or $script:pinnedBubble)) { return }
     $script:busy = $true
     if ($force) { Set-EyeColor "#38BDF8" }
-    $url = "$BaseUrl/v1/companion/tick"
-    if ($force) { $url += "?force=1" }
+    $url = "$BaseUrl/v1/companion/tick?skin=$([Uri]::EscapeDataString([string]$script:cfg.skin))"
+    if ($force) { $url += "&force=1" }
     $code = @'
 param($Url)
 Add-Type -AssemblyName System.Net.Http
@@ -901,6 +1005,15 @@ function Open-WidgetSettings {
 
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
       <StackPanel>
+        <TextBlock Text="SKIN &amp; PERSONNALITE" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,2,0,4"/>
+        <ComboBox x:Name="CbSkin" Background="#FF1E293B" Foreground="#FF0F172A" Margin="0,0,0,10">
+          <ComboBoxItem Content="Classique (Or &amp; Lapis)" Tag="classique"/>
+          <ComboBoxItem Content="Cyber (Neon Cyan - Rapide)" Tag="cyber"/>
+          <ComboBoxItem Content="Spectre (Pourpre - Discret)" Tag="ombre"/>
+          <ComboBoxItem Content="Re Solaire (Or &amp; Rubis - Royal)" Tag="solaire"/>
+          <ComboBoxItem Content="Momie (Lin &amp; Emeraude - Grognon)" Tag="momie"/>
+        </ComboBox>
+
         <TextBlock Text="DEPLACEMENT &amp; COMPORTEMENT" FontSize="11" FontWeight="Bold" Foreground="#FF94A3B8" Margin="0,4,0,6"/>
         <CheckBox x:Name="ChkStatic" Content="Mode statique (ne se deplace pas tout seul)" Foreground="#FFF1F5F9" Margin="0,3"/>
         <CheckBox x:Name="ChkTopmost" Content="Toujours au premier plan" Foreground="#FFF1F5F9" Margin="0,3"/>
@@ -1030,6 +1143,7 @@ function Open-WidgetSettings {
     $chkBlink     = $sw.FindName("ChkBlink")
     $chkCompanion = $sw.FindName("ChkCompanion")
     $chkVoice     = $sw.FindName("ChkVoice")
+    $cbSkin       = $sw.FindName("CbSkin")
     $cbAccent     = $sw.FindName("CbAccent")
     $cbEye        = $sw.FindName("CbEye")
 
@@ -1097,10 +1211,23 @@ function Open-WidgetSettings {
         $slFirstC.Value         = [double]$c.firstCommentDelay
         $slComment.Value        = [double]$c.commentDelay
         $slBubbleDur.Value      = [double]$c.bubbleDuration
+        & $selectTag $cbSkin   $c.skin
         & $selectTag $cbAccent $c.bubbleAccent
         & $selectTag $cbEye    $c.eyeColor
     }
     & $fillUI $script:cfg
+
+    $cbSkin.Add_SelectionChanged({
+        if ($cbSkin.SelectedItem) {
+            $sid = [string]$cbSkin.SelectedItem.Tag
+            if ($script:skinDefs.ContainsKey($sid)) {
+                $d = $script:skinDefs[$sid]
+                & $selectTag $cbAccent $d.Accent
+                & $selectTag $cbEye    $d.Eye
+                $slOpacity.Value = [double]$d.Opacity
+            }
+        }
+    })
 
     $btnSetHome.Add_Click({
         $script:cfg.homeLeft = [Math]::Round($win.Left, 0)
@@ -1111,7 +1238,7 @@ function Open-WidgetSettings {
 
     $sw.FindName("BtnReset").Add_Click({
         $def = @{
-            staticMode = $false; walkSpeed = 5.5; roamInterval = 14; roamRadius = 240
+            skin = "classique"; staticMode = $false; walkSpeed = 5.5; roamInterval = 14; roamRadius = 240
             commentDelay = 17; firstCommentDelay = 3; bubbleDuration = 9; bubbleWidth = 280
             bubbleFontSize = 12.5; bubbleAccent = "#FFD4A843"; eyeColor = "#FBBF24"
             widgetScale = 1.0; opacity = 1.0; topmost = $true; voiceOn = $true
@@ -1122,6 +1249,7 @@ function Open-WidgetSettings {
     })
     $sw.FindName("BtnCancel").Add_Click({ $sw.Close() })
     $sw.FindName("BtnSave").Add_Click({
+        if ($cbSkin.SelectedItem) { $script:cfg.skin = [string]$cbSkin.SelectedItem.Tag }
         $script:cfg.staticMode        = [bool]$chkStatic.IsChecked
         $script:cfg.topmost           = [bool]$chkTopmost.IsChecked
         $script:cfg.complainOn        = [bool]$chkComplain.IsChecked
@@ -1153,6 +1281,20 @@ function Open-WidgetSettings {
     $sw.ShowDialog() | Out-Null
 }
 
+$mSkinMenu = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Skin / Personnalite" }
+foreach ($sk in @("classique", "cyber", "ombre", "solaire", "momie")) {
+    $mi = New-Object System.Windows.Controls.MenuItem -Property @{ Header = $script:skinDefs[$sk].Name; Tag = $sk }
+    $mi.Add_Click({
+        param($sender, $e)
+        $sid = [string]$sender.Tag
+        $script:cfg.skin = $sid
+        Apply-Skin $sid $true
+        Apply-WidgetConfig
+        Save-WidgetConfig
+        Show-Bubble "Skin active : $($script:skinDefs[$sid].Name)" 3
+    })
+    [void]$mSkinMenu.Items.Add($mi)
+}
 $mSettings = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Parametres du widget..." }
 $mSettings.Add_Click({ Open-WidgetSettings })
 $mQuit = New-Object System.Windows.Controls.MenuItem -Property @{ Header = "Fermer le widget" }
@@ -1164,6 +1306,7 @@ $mQuit.Add_Click({ $win.Close() })
 [void]$ctx.Items.Add($mComp)
 [void]$ctx.Items.Add($mNet)
 [void]$ctx.Items.Add((New-Object System.Windows.Controls.Separator))
+[void]$ctx.Items.Add($mSkinMenu)
 [void]$ctx.Items.Add($mExclSet)
 [void]$ctx.Items.Add($mExclClear)
 [void]$ctx.Items.Add((New-Object System.Windows.Controls.Separator))
@@ -1193,7 +1336,7 @@ $animTimer.Add_Tick({
             $script:targetTop  = $null
             $isWalking = $false
         } else {
-            $step = [Math]::Max(1.0, [double]$script:cfg.walkSpeed)
+            $step = [Math]::Max(1.0, [double]$script:cfg.walkSpeed * [double]$script:skinMeta.WalkMul)
             $nextL = $win.Left + ($dx / $dist) * $step
             $nextT = $win.Top  + ($dy / $dist) * $step
             if (Test-InExclusionZone $nextL $nextT) {
@@ -1205,13 +1348,40 @@ $animTimer.Add_Tick({
                 $win.Top  = $nextT
                 if ($dx -lt -1) { $spriteFlip.ScaleX = -1 } elseif ($dx -gt 1) { $spriteFlip.ScaleX = 1 }
                 $swing = [Math]::Sin($script:animPhase * 1.4)
-                $legLeftRot.Angle  =  $swing * 22.0
-                $legRightRot.Angle = -$swing * 22.0
-                $armFrontRot.Angle =  $swing * 18.0
-                $armBackRot.Angle  = -$swing * 18.0
-                $headRot.Angle     =  $swing * 3.0
-                $headBob.Y         = -[Math]::Abs($swing) * 1.8
-                $spriteBounce.Y    = -[Math]::Abs($swing) * 4.0
+                $st = [string]$script:skinMeta.Stride
+                if ($st -eq "float") {
+                    $legLeftRot.Angle  =  6.0
+                    $legRightRot.Angle = -6.0
+                    $armFrontRot.Angle = -10.0 + $swing * 6.0
+                    $armBackRot.Angle  =  10.0 - $swing * 6.0
+                    $headRot.Angle     =  $swing * 2.0
+                    $headBob.Y         =  0
+                    $spriteBounce.Y    = -6.0 + [Math]::Sin($script:animPhase * 0.9) * 5.0
+                } elseif ($st -eq "limp") {
+                    $legLeftRot.Angle  =  $swing * 28.0
+                    $legRightRot.Angle = -$swing * 8.0
+                    $armFrontRot.Angle =  14.0 + $swing * 22.0
+                    $armBackRot.Angle  = -$swing * 12.0
+                    $headRot.Angle     =  $swing * 6.0
+                    $headBob.Y         = -[Math]::Abs($swing) * 2.5
+                    $spriteBounce.Y    = -[Math]::Abs([Math]::Sin($script:animPhase * 0.7)) * 5.0
+                } elseif ($st -eq "brisk") {
+                    $legLeftRot.Angle  =  $swing * 28.0
+                    $legRightRot.Angle = -$swing * 28.0
+                    $armFrontRot.Angle =  $swing * 24.0
+                    $armBackRot.Angle  = -$swing * 24.0
+                    $headRot.Angle     =  $swing * 4.5
+                    $headBob.Y         = -[Math]::Abs($swing) * 2.2
+                    $spriteBounce.Y    = -[Math]::Abs($swing) * 5.5
+                } else {
+                    $legLeftRot.Angle  =  $swing * 22.0
+                    $legRightRot.Angle = -$swing * 22.0
+                    $armFrontRot.Angle =  $swing * 18.0
+                    $armBackRot.Angle  = -$swing * 18.0
+                    $headRot.Angle     =  $swing * 3.0
+                    $headBob.Y         = -[Math]::Abs($swing) * 1.8
+                    $spriteBounce.Y    = -[Math]::Abs($swing) * 4.0
+                }
             }
         }
     }
@@ -1302,7 +1472,7 @@ $approvalTimer.Start()
 $roamTimer = New-Object System.Windows.Threading.DispatcherTimer
 $roamTimer.Interval = [TimeSpan]::FromSeconds(8)
 $roamTimer.Add_Tick({
-    $baseRoam = [Math]::Max(5, [int]$script:cfg.roamInterval)
+    $baseRoam = [Math]::Max(5, [int]([double]$script:cfg.roamInterval * [double]$script:skinMeta.RoamMul))
     $minR = [Math]::Max(4, [int]($baseRoam * 0.7))
     $maxR = [Math]::Max($minR + 2, [int]($baseRoam * 1.35))
     $roamTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next($minR, $maxR))
@@ -1345,7 +1515,7 @@ $firstTimer.Start()
 $loopTimer = New-Object System.Windows.Threading.DispatcherTimer
 $loopTimer.Interval = [TimeSpan]::FromSeconds(12)
 $loopTimer.Add_Tick({
-    $baseC = [Math]::Max(8, [int]$script:cfg.commentDelay)
+    $baseC = [Math]::Max(8, [int]([double]$script:cfg.commentDelay * [double]$script:skinMeta.CommentMul))
     $minC = [Math]::Max(6, [int]($baseC * 0.75))
     $maxC = [Math]::Max($minC + 2, [int]($baseC * 1.25))
     $loopTimer.Interval = [TimeSpan]::FromSeconds($script:rng.Next($minC, $maxC))
