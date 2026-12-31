@@ -35,6 +35,11 @@ func (p *Passeur) SillageActive() bool {
 	return p.sillageKV != nil || p.sillageMoE != nil
 }
 
+// SillageStats retourne le nombre d'opérations Sillage et les octets économisés.
+func (p *Passeur) SillageStats() (ops uint64, savedBytes int64) {
+	return p.sillageOps.Load(), p.sillageSavedBytes.Load()
+}
+
 // ReleaseExpertSpan relâche l'épinglage d'un expert Sillage après transfert DMA.
 func (p *Passeur) ReleaseExpertSpan(layerID, expertID uint32) {
 	p.mu.Lock()

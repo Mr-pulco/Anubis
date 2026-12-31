@@ -73,8 +73,10 @@ type Passeur struct {
 	kvTokens []int32
 
 	// Pont zéro-copie optionnel vers le module externe Sillage (KVRefiner + MoEStore)
-	sillageKV  sillage.KVRefiner
-	sillageMoE sillage.MoEStore
+	sillageKV         sillage.KVRefiner
+	sillageMoE        sillage.MoEStore
+	sillageOps        atomic.Uint64
+	sillageSavedBytes atomic.Int64
 
 	// Worker dédié verrouillé sur un seul OS thread (runtime.LockOSThread) :
 	// garantit que TOUS les appels CUDA/llama.dll s'exécutent sur le même thread TLS
@@ -294,6 +296,9 @@ func (p *Passeur) Preheat(experts []uint32, vramBudgetMB uint32) (uint32, time.D
 
 	if p.bridge != nil {
 		promoted, err := p.bridge.Preheat(experts, vramBudgetMB, &p.preheatCancel)
+		if err == nil && len(experts) > 0 && p.SillageActive() {
+			p.sillageOps.Add(uint64(len(experts)))
+		}
 		return promoted, time.Since(t0), err
 	}
 
@@ -362,7 +367,12 @@ func (p *Passeur) SaveKVSnapshot(path string) error {
 	if err == nil && p.SillageActive() {
 		go func(src string) {
 			if rawB, bakedB, bErr := BakeFileWithSillage(src); bErr == nil && bakedB > 0 {
-				log.Printf("[Sillage][Embaumement] Snapshot KV baked: %d Ko -> %d Ko (%.2fx)",
+				p.sillageOps.Add(1)
+				if saved := int64(rawB - bakedB); saved > 0 {
+					p.sillageSavedBytes.Add(saved)
+					_ = os.Remove(src) // Sillage prend le relais sur disque (.llama.sillage)
+				}
+				log.Printf("[Sillage][Embaumement] Snapshot KV maître: %d Ko -> %d Ko (%.2fx)",
 					rawB/1024, bakedB/1024, float64(rawB)/float64(bakedB))
 			}
 		}(path)

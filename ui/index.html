@@ -689,6 +689,7 @@
             </div>
             <div class="hw-card">
               <div class="hw-row"><span class="hw-k">CUDA / AVX2</span><span class="hw-v" id="hw_backends">—</span></div>
+              <div class="hw-row"><span class="hw-k">Sillage (Zéro-Copie)</span><span class="hw-v" id="hw_sillage">—</span></div>
               <div class="hw-row"><span class="hw-k">Forks CoW</span><span class="hw-v" id="hw_cow">0</span></div>
             </div>
           </div>
@@ -1481,6 +1482,16 @@
         document.getElementById("hw_experts").textContent = `${s.hot_experts_count || 0} / ${s.pinned_experts_count || 0}`;
         document.getElementById("hw_dma").textContent = `${(s.dma_bubble_ms || 0).toFixed(3)} ms`;
         document.getElementById("hw_backends").textContent = `${s.cuda_active ? "CUDA" : "CPU"} · ${s.avx2_active ? "AVX2" : "STD"}`;
+        const silEl = document.getElementById("hw_sillage");
+        if (silEl) {
+          if (s.sillage_active) {
+            silEl.textContent = `Actif · ${s.sillage_ops || 0} ops · ${(s.sillage_saved_kb || 0).toFixed(0)} Ko`;
+            silEl.className = "hw-v temp-ok";
+          } else {
+            silEl.textContent = "Inactif";
+            silEl.className = "hw-v";
+          }
+        }
         document.getElementById("hw_cow").textContent = String(s.cow_fork_count || 0);
         lastTelemetrySnap = { tok, gpu: g, cpu: c };
 

@@ -835,6 +835,10 @@ func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
 			snap.SpeculativeAcceptRate = s.passeur.SpeculativeAcceptRate()
 			snap.CUDAActive = st.CUDAActive != 0 || s.passeur.UsingLlamaBackend()
 			snap.AVX2Active = st.AVX2Active != 0
+			snap.SillageActive = s.passeur.SillageActive()
+			sOps, sSaved := s.passeur.SillageStats()
+			snap.SillageOps = sOps
+			snap.SillageSavedKB = float64(sSaved) / 1024.0
 		}
 		if snap.ActivePreset == "" && s.presets != nil {
 			ap := s.presets.Active()

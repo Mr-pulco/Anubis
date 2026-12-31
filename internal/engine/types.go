@@ -155,4 +155,7 @@ type TelemetrySnapshot struct {
 	CoWForkCount           uint64    `json:"cow_fork_count"`
 	CUDAActive             bool      `json:"cuda_active"`
 	AVX2Active             bool      `json:"avx2_active"`
+	SillageActive          bool      `json:"sillage_active"`
+	SillageOps             uint64    `json:"sillage_ops"`
+	SillageSavedKB         float64   `json:"sillage_saved_kb"`
 }
