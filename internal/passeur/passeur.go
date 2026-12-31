@@ -332,6 +332,19 @@ func (p *Passeur) SetThreads(nThreads, nThreadsBatch uint32) {
 	}
 }
 
+// KVClear réinitialise proprement le cache KV/GDN actif (ex. lors d'un changement de preset).
+func (p *Passeur) KVClear() {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return
+	}
+	p.onCUDAThread(func() {
+		p.bridge.KVClear()
+		p.mu.Lock()
+		p.kvTokens = nil
+		p.mu.Unlock()
+	})
+}
+
 // SaveKVSnapshot sauvegarde l'état binaire KV/GDN actif sur disque (L'Embaumement).
 func (p *Passeur) SaveKVSnapshot(path string) error {
 	if p.bridge == nil || !p.UsingLlamaBackend() {

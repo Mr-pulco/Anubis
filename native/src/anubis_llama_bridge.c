@@ -581,6 +581,10 @@ int anubis_llama_kv_clear(void) {
     if (g_llama.get_memory && g_llama.memory_clear) {
         llama_memory_t mem = g_llama.get_memory(g_llama.ctx);
         if (mem) g_llama.memory_clear(mem, true);
+        if (g_llama.ctx_mtp) {
+            llama_memory_t mmem = g_llama.get_memory(g_llama.ctx_mtp);
+            if (mmem) g_llama.memory_clear(mmem, true);
+        }
     }
     g_llama.n_past = 0;
     g_llama.has_mtp_draft = 0;

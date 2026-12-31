@@ -675,6 +675,8 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 		llamaKVPath := s.kvStore.SnapshotPath(p.ID) + ".llama"
 		if err := s.passeur.LoadKVSnapshot(llamaKVPath); err == nil {
 			kvHit = true
+		} else {
+			s.passeur.KVClear()
 		}
 	}
 
@@ -684,11 +686,16 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 	if threads == 0 {
 		threads = 7
 	}
-	s.passeur.SetThreads(threads, 8)
-	_ = s.passeur.SetLoRA(p.Adapters.LoRAPath, p.Adapters.LoRAScale)
-	_ = s.passeur.SetSteering(p.Adapters.SteeringVector, p.Adapters.SteeringAlpha)
-	gbnfStr, _ := presets.LoadGrammar(p.ToolsAndGrammar)
-	_ = s.passeur.SetGrammar(gbnfStr)
+	s.passeur.SetThreads(threads, 12)
+	if p.Adapters.LoRAPath != "" {
+		_ = s.passeur.SetLoRA(p.Adapters.LoRAPath, p.Adapters.LoRAScale)
+	}
+	if p.Adapters.SteeringVector != "" {
+		_ = s.passeur.SetSteering(p.Adapters.SteeringVector, p.Adapters.SteeringAlpha)
+	}
+	if gbnfStr, _ := presets.LoadGrammar(p.ToolsAndGrammar); gbnfStr != "" {
+		_ = s.passeur.SetGrammar(gbnfStr)
+	}
 	promoted, preheatDur, _ := s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
 	log.Printf("[Preset] Activé '%s' (power=%s, threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d, experts=%d, switch=%.1fms)",
 		p.ID, p.Thermal.PowerProfile, threads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens, promoted, float64(time.Since(t0).Microseconds())/1000.0)
