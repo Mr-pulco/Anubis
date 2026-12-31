@@ -660,6 +660,12 @@ func (p *Passeur) generateWithLlamaOnThread(
 	onToken func(piece string) error,
 	tStart time.Time,
 ) (GenerateResult, error) {
+	if threads == 0 {
+		threads = 7
+	}
+	if !p.thermalThrottled.Load() {
+		p.bridge.SetThreads(threads, 12)
+	}
 	toks, err := p.bridge.Tokenize(promptText, 8192)
 	if err != nil {
 		return GenerateResult{}, err

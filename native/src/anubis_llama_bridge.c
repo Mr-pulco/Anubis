@@ -217,6 +217,7 @@ typedef struct {
     int has_mtp_draft;
     int spec_miss_streak;
     int spec_cooldown;
+    int spec_backoff;
 
     llama_model* model;
     llama_context* ctx;
@@ -476,7 +477,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_seq_max = 1;
     cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN pour rollback MTP fiable */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
-    cparams.n_threads_batch = 8; /* 8 cœurs physiques Ryzen 9 (évite contention SMT sur prefill) */
+    cparams.n_threads_batch = 12; /* 12 threads SMT Ryzen 9 pour prefill rapide */
     cparams.flash_attn_type = 1;
     cparams.type_k = 8;
     cparams.type_v = 8;
@@ -538,6 +539,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.has_mtp_draft = 0;
     g_llama.spec_miss_streak = 0;
     g_llama.spec_cooldown = 0;
+    g_llama.spec_backoff = 16;
     g_llama.spec_disabled = (cparams.n_rs_seq == 0) ? 1 : 0;
     g_llama.prng = 0x51A7BEEFu;
     if (g_llama.batch_init) {
@@ -584,6 +586,7 @@ int anubis_llama_kv_clear(void) {
     g_llama.has_mtp_draft = 0;
     g_llama.spec_miss_streak = 0;
     g_llama.spec_cooldown = 0;
+    g_llama.spec_backoff = 16;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
     g_llama.sum_nll = 0.0;
@@ -602,13 +605,14 @@ int anubis_llama_kv_truncate(int32_t pos) {
     g_llama.has_mtp_draft = 0;
     g_llama.spec_miss_streak = 0;
     g_llama.spec_cooldown = 0;
+    g_llama.spec_backoff = 16;
     return ANUBIS_OK;
 }
 
 int anubis_llama_set_threads(uint32_t n_threads, uint32_t n_threads_batch) {
     if (!g_llama.active || !g_llama.set_n_threads) return ANUBIS_ERR_NO_BACKEND;
     int32_t t = n_threads > 0 ? (int32_t)n_threads : 7;
-    int32_t tb = n_threads_batch > 0 ? (int32_t)n_threads_batch : 8;
+    int32_t tb = n_threads_batch > 0 ? (int32_t)n_threads_batch : 12;
     g_llama.set_n_threads(g_llama.ctx, t, tb);
     if (g_llama.ctx_mtp) {
         g_llama.set_n_threads(g_llama.ctx_mtp, t, t);
@@ -1025,10 +1029,15 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
 
     if (accepted > 1) {
         g_llama.spec_miss_streak = 0;
+        g_llama.spec_backoff = 16;
     } else {
         g_llama.spec_miss_streak++;
         if (g_llama.spec_miss_streak >= 4) {
-            g_llama.spec_cooldown = 16;
+            int cd = g_llama.spec_backoff > 0 ? g_llama.spec_backoff : 16;
+            g_llama.spec_cooldown = cd;
+            if (g_llama.spec_backoff < 64) {
+                g_llama.spec_backoff = cd * 2;
+            }
             g_llama.spec_miss_streak = 0;
             g_llama.has_mtp_draft = 0;
         }

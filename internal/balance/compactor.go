@@ -414,8 +414,12 @@ func PromptLookupSpeculate(contextTokens []int32, ngramSize int, maxDraft int) [
 		return nil
 	}
 	needle := contextTokens[n-ngramSize:]
-	// Recherche du match le plus récent avant le suffixe courant
-	for i := n - ngramSize - 1; i >= 0; i-- {
+	// Recherche du match le plus récent dans les 768 derniers tokens (O(1) même en long contexte)
+	minIdx := n - 768
+	if minIdx < 0 {
+		minIdx = 0
+	}
+	for i := n - ngramSize - 1; i >= minIdx; i-- {
 		match := true
 		for j := 0; j < ngramSize; j++ {
 			if contextTokens[i+j] != needle[j] {
