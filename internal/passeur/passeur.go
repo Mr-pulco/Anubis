@@ -15,6 +15,7 @@ import (
 
 	"anubis/internal/balance"
 	"anubis/internal/engine"
+	"sillage"
 )
 
 // Config configure l'initialisation du Passeur.
@@ -70,6 +71,10 @@ type Passeur struct {
 
 	// L'Embaumement incrémental : conserve les tokens déjà présents dans le KV/GDN actif
 	kvTokens []int32
+
+	// Pont zéro-copie optionnel vers le module externe Sillage (KVRefiner + MoEStore)
+	sillageKV  sillage.KVRefiner
+	sillageMoE sillage.MoEStore
 
 	// Worker dédié verrouillé sur un seul OS thread (runtime.LockOSThread) :
 	// garantit que TOUS les appels CUDA/llama.dll s'exécutent sur le même thread TLS

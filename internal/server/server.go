@@ -135,6 +135,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"status":     "ok",
 		"model":      s.modelName,
 		"native_dll": s.passeur.UsingNativeDLL(),
+		"sillage":    s.passeur.SillageActive(),
 		"preset":     s.presets.Active().ID,
 	})
 }

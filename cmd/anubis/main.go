@@ -26,6 +26,7 @@ import (
 	"anubis/internal/reclaimer"
 	"anubis/internal/server"
 	"anubis/internal/telemetry"
+	"sillage"
 )
 
 func main() {
@@ -193,6 +194,10 @@ func runServe(args []string) {
 	}
 	defer pas.Close()
 
+	sillageArena := sillage.NewArena()
+	pas.AttachSillage(sillageArena, sillageArena)
+	log.Printf("[Sillage] Arène zéro-copie attachée au Passeur (KVRefiner + MoEStore, alignement 64o)")
+
 	pm := presets.NewManager()
 	activePreset := pm.Active()
 	if flags.EnablePreheat && !flags.MVPMode {
@@ -310,6 +315,10 @@ func runBench(args []string) {
 		log.Fatalf("Init Passeur: %v", err)
 	}
 	defer pas.Close()
+
+	sillageArena := sillage.NewArena()
+	pas.AttachSillage(sillageArena, sillageArena)
+	log.Printf("[Sillage] Arène zéro-copie attachée au Passeur (KVRefiner + MoEStore, alignement 64o)")
 
 	pm := presets.NewManager()
 	res, err := bench.RunStandard(context.Background(), comp, pas, pm)

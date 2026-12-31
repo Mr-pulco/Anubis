@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"anubis/internal/balance"
+	"sillage"
 )
 
 func TestCUDADriverDoubleBufferAndPreheat(t *testing.T) {
@@ -59,4 +60,26 @@ func TestThermalGovernanceHysteresis(t *testing.T) {
 	if p.EnforceThermalPolicy(78, 80) {
 		t.Fatalf("devrait restaurer à 78/80°C")
 	}
+}
+
+func TestSillageIntegration(t *testing.T) {
+	tok := balance.NewTokenizer()
+	p, err := New(Config{CPUThreads: 7}, tok)
+	if err != nil {
+		t.Fatalf("passeur.New: %v", err)
+	}
+	defer p.Close()
+
+	arena := sillage.NewArena()
+	buf, _ := sillage.AlignedBuffer(128)
+	buf[0] = 0xAB
+	if st := arena.RegisterExpert(3, 12, 0xFF, buf, sillage.ModeSparse); st != sillage.StatusOK {
+		t.Fatalf("RegisterExpert: %d", st)
+	}
+	p.AttachSillage(arena, arena)
+	span, mask, ok := p.ResolveExpertSpan(3, 12)
+	if !ok || mask != 0xFF || span.AsBytes()[0] != 0xAB {
+		t.Fatalf("ResolveExpertSpan échoué: ok=%v mask=%x", ok, mask)
+	}
+	p.ReleaseExpertSpan(3, 12)
 }
