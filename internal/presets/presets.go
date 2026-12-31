@@ -46,7 +46,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 	return []engine.CalibrationPreset{
 		{
 			ID:                 "code_go",
-			Name:               "Code Go / Systèmes",
+			Name:               "Code / Systèmes",
 			Description:        "Optimisé Go, C/CUDA, PowerShell bas-niveau. Basse température, experts code préchauffés.",
 			SystemPrompt:       "Tu es un développeur Go/C bas-niveau. Réponds de façon directe, concise et compilable. Écris du code propre sans commenter chaque ligne, sans pseudo-code et sans balises de référence. Pour une salutation ou question simple, réponds en une phrase courte.",
 			PreheatProfile:     "code_go",
@@ -130,7 +130,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 		},
 		{
 			ID:                 "deep_reason",
-			Name:               "Raisonnement Profond (Turbo)",
+			Name:               "Raisonnement Profond",
 			Description:        "Top-K étendu, budget de réflexion élevé, mode Turbo thermique.",
 			SystemPrompt:       "Décompose le problème en contraintes physiques, mathématiques et architecturales avant de conclure.",
 			PreheatProfile:     "deep_reason",

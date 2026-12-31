@@ -671,7 +671,25 @@
             </div>
             <div class="hw-card">
               <div class="hw-row"><span class="hw-k">Preset actif</span><span class="hw-v" id="hw_preset">—</span></div>
+              <div class="hw-row"><span class="hw-k">Profil puissance</span><span class="hw-v" id="hw_power">—</span></div>
+              <div class="hw-row"><span class="hw-k">Throttling thermique</span><span class="hw-v" id="hw_throttle">Normal</span></div>
               <div class="hw-row"><span class="hw-k">Flux SSE</span><span class="hw-v" id="hw_sse">Connexion...</span></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">Spéculatif (accept)</span><span class="hw-v" id="hw_spec">—</span></div>
+              <div class="hw-row"><span class="hw-k">Compaction Balance</span><span class="hw-v" id="hw_compact">—</span></div>
+              <div class="hw-row"><span class="hw-k">Switch preset</span><span class="hw-v" id="hw_switch">—</span></div>
+              <div class="hw-row"><span class="hw-k">Préchauffage</span><span class="hw-v" id="hw_preheat">—</span></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">RAM épinglée</span><span class="hw-v" id="hw_pinned_ram">—</span></div>
+              <div class="hw-row"><span class="hw-k">RAM libérée</span><span class="hw-v" id="hw_reclaim">—</span></div>
+              <div class="hw-row"><span class="hw-k">Experts chauds / pin</span><span class="hw-v" id="hw_experts">—</span></div>
+              <div class="hw-row"><span class="hw-k">Bulle DMA</span><span class="hw-v" id="hw_dma">—</span></div>
+            </div>
+            <div class="hw-card">
+              <div class="hw-row"><span class="hw-k">CUDA / AVX2</span><span class="hw-v" id="hw_backends">—</span></div>
+              <div class="hw-row"><span class="hw-k">Forks CoW</span><span class="hw-v" id="hw_cow">0</span></div>
             </div>
           </div>
         </div>
@@ -1250,22 +1268,26 @@
       if (!el || !p) return;
       el.innerHTML = `
         <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Profil &amp; Thermique</div>
           <div class="hw-row"><span class="hw-k">Preset</span><span class="hw-v">${escapeHtml(p.name)} (${escapeHtml(p.id)})</span></div>
           <div class="hw-row"><span class="hw-k">Profil thermique</span><span class="hw-v">${escapeHtml(p.thermal.power_profile)}</span></div>
           <div class="hw-row"><span class="hw-k">Experts actifs (K)</span><span class="hw-v">${p.active_experts_top_k}</span></div>
           <div class="hw-row"><span class="hw-k">Budget VRAM Experts</span><span class="hw-v">${p.expert_vram_budget_mb} MB</span></div>
         </div>
         <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Limites &amp; Contexte</div>
           <div class="hw-row"><span class="hw-k">Threads CPU max</span><span class="hw-v">${p.thermal.max_cpu_threads}</span></div>
           <div class="hw-row"><span class="hw-k">Contexte max</span><span class="hw-v">${p.compactor.max_context_tokens} toks</span></div>
           <div class="hw-row"><span class="hw-k">Output max</span><span class="hw-v">${p.thinking.max_output_tokens} toks</span></div>
         </div>
         <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Sampling</div>
           <div class="hw-row"><span class="hw-k">Température</span><span class="hw-v">${p.sampling.temperature}</span></div>
           <div class="hw-row"><span class="hw-k">Top-P</span><span class="hw-v">${p.sampling.top_p}</span></div>
           <div class="hw-row"><span class="hw-k">Repeat Penalty</span><span class="hw-v">${p.sampling.repeat_penalty}</span></div>
         </div>
         <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Voix &amp; Audio (TTS)</div>
           <div class="hw-row"><span class="hw-k">Voix TTS (Anubis)</span><span class="hw-v" id="voiceActiveName">—</span></div>
           <select id="voiceSelect" onchange="onVoiceSelectChange()" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-family:var(--mono); font-size:10.5px;"></select>
           <div class="hw-row" style="margin-top:6px;"><span class="hw-k">Vitesse voix</span><span class="hw-v" id="voiceRateVal">+0%</span></div>
@@ -1273,8 +1295,11 @@
           <div class="hw-row" style="margin-top:4px;"><span class="hw-k">Pitch voix</span><span class="hw-v" id="voicePitchVal">+0Hz</span></div>
           <input id="voicePitchSlider" type="range" min="-30" max="30" step="2" value="0" oninput="onVoiceTuneChange()" style="width:100%; accent-color:var(--accent);" />
           <label class="toggle" style="margin-top:8px; font-size:11px;"><input type="checkbox" id="chkSpeakChat" onchange="onSpeakChatChange()" /> Lire aussi les messages du chat</label>
-          <label class="toggle" style="margin-top:6px; font-size:11px;"><input type="checkbox" id="chkNetAccess" onchange="onNetAccessChange()" /> Accès Internet (Actus du jour)</label>
-          <div class="hw-row" style="margin-top:8px;"><span class="hw-k">Sites / RSS & YouTube</span><span class="hw-v" id="netSourcesStatus"></span></div>
+        </div>
+        <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Accès Internet &amp; Sources</div>
+          <label class="toggle" style="font-size:11px;"><input type="checkbox" id="chkNetAccess" onchange="onNetAccessChange()" /> Accès Internet (Actus du jour)</label>
+          <div class="hw-row" style="margin-top:6px;"><span class="hw-k">Sites / RSS &amp; YouTube</span><span class="hw-v" id="netSourcesStatus"></span></div>
           <textarea id="netSourcesInput" rows="4" placeholder="1 par ligne : URL RSS (https://korben.info/feed) ou chaîne YouTube (@Micode ou URL)" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 7px; font-family:var(--mono); font-size:10.5px; resize:vertical;"></textarea>
           <button class="btn btn-subtle" style="margin-top:4px; align-self:flex-end;" onclick="saveNetSources()">Enregistrer sites</button>
         </div>`;
@@ -1441,6 +1466,22 @@
 
         document.getElementById("m_preset").textContent = s.active_preset || "—";
         document.getElementById("hw_preset").textContent = s.active_preset || "—";
+        document.getElementById("hw_power").textContent = s.power_profile || "—";
+        const thEl = document.getElementById("hw_throttle");
+        if (thEl) {
+          thEl.textContent = s.thermal_throttled ? "Actif (bridé)" : "Normal";
+          thEl.className = "hw-v " + (s.thermal_throttled ? "temp-warn" : "temp-ok");
+        }
+        document.getElementById("hw_spec").textContent = s.speculative_accept_rate > 0 ? `${s.speculative_accept_rate.toFixed(2)}x` : "—";
+        document.getElementById("hw_compact").textContent = `${(s.compact_duration_ms || 0).toFixed(2)} ms`;
+        document.getElementById("hw_switch").textContent = `${(s.preset_switch_ms || 0).toFixed(1)} ms`;
+        document.getElementById("hw_preheat").textContent = `${(s.preheat_cycle_ms || 0).toFixed(1)} ms`;
+        document.getElementById("hw_pinned_ram").textContent = `${(s.pinned_ram_mb || 0).toFixed(0)} MB`;
+        document.getElementById("hw_reclaim").textContent = `${(s.ram_reclaimed_mb || 0).toFixed(1)} MB`;
+        document.getElementById("hw_experts").textContent = `${s.hot_experts_count || 0} / ${s.pinned_experts_count || 0}`;
+        document.getElementById("hw_dma").textContent = `${(s.dma_bubble_ms || 0).toFixed(3)} ms`;
+        document.getElementById("hw_backends").textContent = `${s.cuda_active ? "CUDA" : "CPU"} · ${s.avx2_active ? "AVX2" : "STD"}`;
+        document.getElementById("hw_cow").textContent = String(s.cow_fork_count || 0);
         lastTelemetrySnap = { tok, gpu: g, cpu: c };
 
         if (!abortCtrl && mascotManualState !== "error") {
