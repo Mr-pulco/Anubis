@@ -304,11 +304,20 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				if elapsed > 0.01 && tokCount > 1 {
 					liveTokS = float64(tokCount-1) / elapsed
 				}
+				st := s.passeur.Stats()
+				specRate := s.passeur.SpeculativeAcceptRate()
 				s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
 					ts.ActivePreset = preset.ID
 					ts.PowerProfile = preset.Thermal.PowerProfile
 					ts.TTFTMs = ttft
 					ts.DecodeTokPerS = liveTokS
+					ts.SpeculativeAcceptRate = specRate
+					ts.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
+					ts.HotExpertsCount = st.HotExpertsCount
+					ts.PinnedExpertsCount = st.PinnedExpertsCount
+					ts.DMABubbleMs = st.LastDMABubbleMs
+					ts.CUDAActive = st.CUDAActive != 0 || s.passeur.UsingLlamaBackend()
+					ts.AVX2Active = st.AVX2Active != 0
 				})
 			}
 			chunk := map[string]any{
@@ -814,6 +823,21 @@ func (s *Server) handleTelemetrySSE(w http.ResponseWriter, r *http.Request) {
 
 	send := func() bool {
 		snap := s.telemetry.Snapshot()
+		if s.passeur != nil {
+			st := s.passeur.Stats()
+			snap.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
+			snap.HotExpertsCount = st.HotExpertsCount
+			snap.PinnedExpertsCount = st.PinnedExpertsCount
+			snap.DMABubbleMs = st.LastDMABubbleMs
+			snap.SpeculativeAcceptRate = s.passeur.SpeculativeAcceptRate()
+			snap.CUDAActive = st.CUDAActive != 0 || s.passeur.UsingLlamaBackend()
+			snap.AVX2Active = st.AVX2Active != 0
+		}
+		if snap.ActivePreset == "" && s.presets != nil {
+			ap := s.presets.Active()
+			snap.ActivePreset = ap.ID
+			snap.PowerProfile = ap.Thermal.PowerProfile
+		}
 		if s.reclaimer != nil {
 			rep := s.reclaimer.LastReport()
 			snap.RAMReclaimedMB = rep.ReclaimedMB
