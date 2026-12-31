@@ -215,6 +215,8 @@ typedef struct {
     int32_t n_embd_nextn;
     llama_token mtp_draft_tok;
     int has_mtp_draft;
+    int spec_miss_streak;
+    int spec_cooldown;
 
     llama_model* model;
     llama_context* ctx;
@@ -534,6 +536,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     }
     g_llama.n_past = 0;
     g_llama.has_mtp_draft = 0;
+    g_llama.spec_miss_streak = 0;
+    g_llama.spec_cooldown = 0;
     g_llama.spec_disabled = (cparams.n_rs_seq == 0) ? 1 : 0;
     g_llama.prng = 0x51A7BEEFu;
     if (g_llama.batch_init) {
@@ -578,6 +582,8 @@ int anubis_llama_kv_clear(void) {
     }
     g_llama.n_past = 0;
     g_llama.has_mtp_draft = 0;
+    g_llama.spec_miss_streak = 0;
+    g_llama.spec_cooldown = 0;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
     g_llama.sum_nll = 0.0;
@@ -594,6 +600,8 @@ int anubis_llama_kv_truncate(int32_t pos) {
     }
     g_llama.n_past = (llama_pos)pos;
     g_llama.has_mtp_draft = 0;
+    g_llama.spec_miss_streak = 0;
+    g_llama.spec_cooldown = 0;
     return ANUBIS_OK;
 }
 
@@ -936,7 +944,12 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
     uint32_t local_cnt = 1;
     local_in[0] = input_tokens[0];
 
-    if (!g_llama.spec_disabled && g_llama.spec_batch_ready && g_llama.memory_seq_rm && g_llama.get_memory) {
+    /* Garde-fou adaptatif : si les drafts sont rejetés en série, passe temporairement
+       en décodage pur 1-token (plancher ~26+ tok/s sans coût de rollback ni MTP). */
+    if (g_llama.spec_cooldown > 0) {
+        g_llama.spec_cooldown--;
+        g_llama.has_mtp_draft = 0;
+    } else if (!g_llama.spec_disabled && g_llama.spec_batch_ready && g_llama.memory_seq_rm && g_llama.get_memory) {
         if (g_llama.has_mtp_draft) {
             local_in[1] = g_llama.mtp_draft_tok;
             local_cnt = 2;
@@ -946,7 +959,8 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
                 local_cnt = 3;
             }
         } else if (count > 1) {
-            local_cnt = count > 3 ? 3 : count;
+            uint32_t max_ng = (g_llama.spec_miss_streak >= 2) ? 2 : 3;
+            local_cnt = count > max_ng ? max_ng : count;
             for (uint32_t i = 1; i < local_cnt; ++i) {
                 local_in[i] = input_tokens[i];
             }
@@ -958,7 +972,9 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         *out_accepted = (rc == ANUBIS_OK) ? 1 : 0;
         if (rc == ANUBIS_OK && !anubis_llama_is_eos(out_tokens[0])) {
             record_recent_token(out_tokens[0]);
-            run_mtp_draft(out_tokens[0], 0, g_llama.n_past);
+            if (g_llama.spec_cooldown == 0) {
+                run_mtp_draft(out_tokens[0], 0, g_llama.n_past);
+            }
         }
         return rc;
     }
@@ -1007,10 +1023,21 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         }
     }
 
+    if (accepted > 1) {
+        g_llama.spec_miss_streak = 0;
+    } else {
+        g_llama.spec_miss_streak++;
+        if (g_llama.spec_miss_streak >= 4) {
+            g_llama.spec_cooldown = 16;
+            g_llama.spec_miss_streak = 0;
+            g_llama.has_mtp_draft = 0;
+        }
+    }
+
     /* Prédit immédiatement le prochain draft MTP depuis le hidden state de la dernière position acceptée */
     int32_t last_row = (int32_t)(accepted - 1);
     llama_pos next_pos = g_llama.n_past + (llama_pos)accepted;
-    if (accepted > 0 && !anubis_llama_is_eos(out_tokens[last_row])) {
+    if (g_llama.spec_cooldown == 0 && accepted > 0 && !anubis_llama_is_eos(out_tokens[last_row])) {
         run_mtp_draft(out_tokens[last_row], last_row, next_pos);
     }
 
