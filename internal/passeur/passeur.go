@@ -350,7 +350,7 @@ func (p *Passeur) KVClear() {
 	})
 }
 
-// SaveKVSnapshot sauvegarde l'état binaire KV/GDN actif sur disque (L'Embaumement).
+// SaveKVSnapshot sauvegarde l'état binaire KV/GDN actif sur disque (L'Embaumement + Sillage).
 func (p *Passeur) SaveKVSnapshot(path string) error {
 	if p.bridge == nil || !p.UsingLlamaBackend() {
 		return nil
@@ -359,13 +359,24 @@ func (p *Passeur) SaveKVSnapshot(path string) error {
 	p.onCUDAThread(func() {
 		err = p.bridge.StateSave(path)
 	})
+	if err == nil && p.SillageActive() {
+		go func(src string) {
+			if rawB, bakedB, bErr := BakeFileWithSillage(src); bErr == nil && bakedB > 0 {
+				log.Printf("[Sillage][Embaumement] Snapshot KV baked: %d Ko -> %d Ko (%.2fx)",
+					rawB/1024, bakedB/1024, float64(rawB)/float64(bakedB))
+			}
+		}(path)
+	}
 	return err
 }
 
-// LoadKVSnapshot restaure un état binaire KV/GDN embaumé depuis le disque.
+// LoadKVSnapshot restaure un état binaire KV/GDN embaumé depuis le disque (avec fallback mmap Sillage).
 func (p *Passeur) LoadKVSnapshot(path string) error {
 	if p.bridge == nil || !p.UsingLlamaBackend() {
 		return nil
+	}
+	if _, err := os.Stat(path); err != nil && p.SillageActive() {
+		_ = UnbakeFileWithSillage(path+".sillage", path)
 	}
 	var err error
 	p.onCUDAThread(func() {

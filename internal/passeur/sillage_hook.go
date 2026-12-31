@@ -1,6 +1,10 @@
 package passeur
 
-import "sillage"
+import (
+	"encoding/binary"
+	"os"
+	"sillage"
+)
 
 // AttachSillage connecte une implémentation externe de Sillage (KVRefiner / MoEStore)
 // au Passeur d'Anubis sans couplage fort : Sillage reste un module autonome.
@@ -50,4 +54,67 @@ func (p *Passeur) RefineSillageKV(layerID, tokenBlockIdx uint32, attentionMask u
 		return sillage.StatusErrInvalid
 	}
 	return kv.RefineLSB(layerID, tokenBlockIdx, attentionMask, dstL1)
+}
+
+// BakeFileWithSillage encode un snapshot binaire (ex. KV/GDN .llama) en format .sillage
+// polymorphe aligné 64 octets prêt pour mmap zéro-copie.
+func BakeFileWithSillage(srcPath string) (rawBytes int, bakedBytes int, err error) {
+	raw, err := os.ReadFile(srcPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	rawBytes = len(raw)
+	n := (rawBytes + 3) / 4
+	vals := make([]uint32, n)
+	for i := 0; i < rawBytes/4; i++ {
+		vals[i] = binary.LittleEndian.Uint32(raw[i*4 : (i+1)*4])
+	}
+	if rem := rawBytes % 4; rem > 0 {
+		var tail [4]byte
+		copy(tail[:], raw[rawBytes-rem:])
+		vals[n-1] = binary.LittleEndian.Uint32(tail[:])
+	}
+
+	pa := sillage.EncodePoly(vals)
+	outPath := srcPath + ".sillage"
+	f, err := os.Create(outPath)
+	if err != nil {
+		return rawBytes, 0, err
+	}
+	if err := sillage.WriteBaked(f, pa); err != nil {
+		_ = f.Close()
+		return rawBytes, 0, err
+	}
+	st, _ := f.Stat()
+	_ = f.Close()
+	if st != nil {
+		bakedBytes = int(st.Size())
+	}
+	return rawBytes, bakedBytes, nil
+}
+
+// UnbakeFileWithSillage restaure un fichier binaire depuis son archive .sillage mappée (mmap).
+func UnbakeFileWithSillage(bakedPath, dstPath string) error {
+	bf, err := sillage.OpenBaked(bakedPath)
+	if err != nil {
+		return err
+	}
+	defer bf.Close()
+
+	n := bf.Poly.Length
+	out := make([]byte, n*4)
+	var zone [64]uint32
+	for z := 0; z < len(bf.Poly.Offsets); z++ {
+		bf.Poly.DecodeZone(z, &zone)
+		base := z << 6
+		limit := 64
+		if base+limit > n {
+			limit = n - base
+		}
+		for i := 0; i < limit; i++ {
+			off := (base + i) * 4
+			binary.LittleEndian.PutUint32(out[off:off+4], zone[i])
+		}
+	}
+	return os.WriteFile(dstPath, out, 0o600)
 }

@@ -1,6 +1,8 @@
 package passeur
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"anubis/internal/balance"
@@ -82,4 +84,33 @@ func TestSillageIntegration(t *testing.T) {
 		t.Fatalf("ResolveExpertSpan échoué: ok=%v mask=%x", ok, mask)
 	}
 	p.ReleaseExpertSpan(3, 12)
+}
+
+func TestSillageBakeRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "kv.llama")
+	dstPath := filepath.Join(dir, "kv_restored.llama")
+	orig := make([]byte, 4096)
+	orig[0] = 0x11
+	orig[1024] = 0x22
+	orig[4095] = 0x33
+	if err := os.WriteFile(srcPath, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rawB, bakedB, err := BakeFileWithSillage(srcPath)
+	if err != nil || rawB != 4096 || bakedB <= 0 || bakedB >= rawB {
+		t.Fatalf("BakeFileWithSillage inattendu: raw=%d baked=%d err=%v", rawB, bakedB, err)
+	}
+	if err := UnbakeFileWithSillage(srcPath+".sillage", dstPath); err != nil {
+		t.Fatalf("UnbakeFileWithSillage: %v", err)
+	}
+	got, err := os.ReadFile(dstPath)
+	if err != nil || len(got) != len(orig) {
+		t.Fatalf("lecture restaurée échouée: len=%d err=%v", len(got), err)
+	}
+	for i := range orig {
+		if got[i] != orig[i] {
+			t.Fatalf("mismatch octet %d: got=%x want=%x", i, got[i], orig[i])
+		}
+	}
 }
