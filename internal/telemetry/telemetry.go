@@ -83,9 +83,12 @@ func (c *Collector) Snapshot() engine.TelemetrySnapshot {
 
 // StartThermalLoop sonde périodiquement la température GPU (nvidia-smi), CPU (WMI/ACPI) et la VRAM réelle.
 func (c *Collector) StartThermalLoop(ctx context.Context) {
-	updateOnce := func() {
+	updateOnce := func(probeCPU bool) {
 		gpuTemp, vramUsed, vramTotal := probeNvidiaGPU()
-		cpuTemp := probeCPUTempC()
+		var cpuTemp float64
+		if probeCPU {
+			cpuTemp = probeCPUTempC()
+		}
 		c.Update(func(s *engine.TelemetrySnapshot) {
 			if gpuTemp > 0 {
 				s.GPUTempC = gpuTemp
@@ -106,16 +109,20 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 			cb(snap)
 		}
 	}
-	updateOnce()
-	ticker := time.NewTicker(2500 * time.Millisecond)
+	updateOnce(true)
+	ticker := time.NewTicker(6000 * time.Millisecond)
 	go func() {
 		defer ticker.Stop()
+		tickN := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				updateOnce()
+				tickN++
+				snap := c.Snapshot()
+				// Sonde CPU PowerShell/WMI seulement 1 cycle sur 2 (12s), sauf si CPU >= 85°C.
+				updateOnce(tickN%2 == 0 || snap.CPUTempC >= 85.0)
 			}
 		}
 	}()
