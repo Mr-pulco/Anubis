@@ -441,7 +441,7 @@ func (p *Passeur) EnforceThermalPolicy(gpuTempC, cpuTempC float64) bool {
 		p.activeThreads.Store(nom)
 		if p.bridge != nil && p.UsingLlamaBackend() {
 			p.onCUDAThread(func() {
-				p.bridge.SetThreads(nom, 8)
+				p.bridge.SetThreads(nom, 12)
 			})
 		}
 		log.Printf("[Thermal] Températures normalisées (GPU=%.0f°C, CPU=%.0f°C) -> restauration %d threads",
@@ -679,7 +679,11 @@ func (p *Passeur) generateWithLlamaOnThread(
 	if !p.thermalThrottled.Load() {
 		p.bridge.SetThreads(threads, 12)
 	}
-	toks, err := p.bridge.Tokenize(promptText, 8192)
+	maxToks := p.cfg.ContextSize
+	if maxToks == 0 {
+		maxToks = 12288
+	}
+	toks, err := p.bridge.Tokenize(promptText, maxToks)
 	if err != nil {
 		return GenerateResult{}, err
 	}

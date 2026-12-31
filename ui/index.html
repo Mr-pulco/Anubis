@@ -1527,7 +1527,6 @@
       companionEnabled = !companionEnabled;
       localStorage.setItem("anubis_companion", companionEnabled ? "1" : "0");
       refreshVoiceBtn();
-      showMascotBubble(companionEnabled ? "Compagnon actif : j'observe quand ça bouge." : "Compagnon en pause.", 3000);
     }
 
     function onSpeakChatChange() {
@@ -1612,7 +1611,6 @@
       if (!voiceEnabled) {
         stopVoice();
       } else {
-        showMascotBubble("Voix neurale activée.");
         speakText("Voix neurale activée. Je suis prêt.", true);
       }
     }
@@ -1788,24 +1786,35 @@
       processAudioQueue();
     }
 
-    function showMascotBubble() {}
+    function syncWidgetBtnState(running) {
+      const btn = document.getElementById("btnWidgetPC");
+      if (btn && typeof running === "boolean") {
+        btn.style.borderColor = running ? "var(--accent)" : "";
+        btn.style.color = running ? "var(--accent)" : "";
+      }
+    }
+
+    async function syncWidgetBtn() {
+      try {
+        const res = await fetch("/v1/companion/widget");
+        const data = await res.json();
+        syncWidgetBtnState(data.running);
+      } catch (_) {}
+    }
 
     async function launchDesktopWidget(e) {
       if (e) e.stopPropagation();
       try {
         const res = await fetch("/v1/companion/widget", { method: "POST" });
         const data = await res.json();
-        const btn = document.getElementById("btnWidgetPC");
-        if (btn && typeof data.running === "boolean") {
-          btn.style.borderColor = data.running ? "var(--accent)" : "";
-          btn.style.color = data.running ? "var(--accent)" : "";
-        }
+        syncWidgetBtnState(data.running);
       } catch (_) {}
     }
 
     loadPresets();
     connectTelemetry();
     refreshLogs();
+    syncWidgetBtn();
     setInterval(refreshLogs, 3500);
   </script>
 </body>
