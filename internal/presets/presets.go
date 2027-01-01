@@ -32,6 +32,7 @@ type Manager struct {
 	mu          sync.RWMutex
 	presets     map[string]engine.CalibrationPreset
 	builtins    map[string]bool
+	modified    map[string]bool
 	active      string
 	storagePath string
 }
@@ -40,6 +41,7 @@ func NewManager() *Manager {
 	m := &Manager{
 		presets:  make(map[string]engine.CalibrationPreset),
 		builtins: make(map[string]bool),
+		modified: make(map[string]bool),
 	}
 	for _, p := range DefaultPresets() {
 		m.presets[p.ID] = p
@@ -66,8 +68,11 @@ func (m *Manager) LoadCustom(path string) error {
 		return err
 	}
 	for _, p := range list {
-		if p.ID != "" && !m.builtins[p.ID] {
+		if p.ID != "" {
 			m.presets[p.ID] = p
+			if m.builtins[p.ID] {
+				m.modified[p.ID] = true
+			}
 		}
 	}
 	return nil
@@ -79,7 +84,7 @@ func (m *Manager) saveCustomLocked() {
 	}
 	var list []engine.CalibrationPreset
 	for id, p := range m.presets {
-		if !m.builtins[id] {
+		if !m.builtins[id] || m.modified[id] {
 			list = append(list, p)
 		}
 	}
@@ -391,9 +396,10 @@ func (m *Manager) UpdateActive(patch PresetPatch) (engine.CalibrationPreset, err
 		p.MaxKVContextTokens = *patch.MaxContextTokens
 	}
 	m.presets[m.active] = p
-	if !m.builtins[m.active] {
-		m.saveCustomLocked()
+	if m.builtins[m.active] {
+		m.modified[m.active] = true
 	}
+	m.saveCustomLocked()
 	return p, nil
 }
 

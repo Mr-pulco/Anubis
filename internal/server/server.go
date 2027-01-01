@@ -37,6 +37,7 @@ type Server struct {
 	kvStore     *embaumement.Store
 	passeur     *passeur.Passeur
 	presets     *presets.Manager
+	apiPresets  *presets.Manager
 	providers   *providers.Manager
 	reclaimer   *reclaimer.Reclaimer
 	telemetry   *telemetry.Collector
@@ -68,13 +69,16 @@ func New(
 	}
 	nf := companion.NewNewsFetcher()
 	nf.SetStorePath(".anubis_data/news_sources.json")
+	apiPM := presets.NewManager()
+	_ = apiPM.LoadCustom(filepath.Join(".anubis_data", "custom_presets_api.json"))
 	s := &Server{
-		compactor: compactor,
-		tokenizer: tok,
-		kvStore:   kvStore,
-		passeur:   pas,
-		presets:   pm,
-		providers: providers.NewManager(filepath.Join(".anubis_data", "providers.json")),
+		compactor:  compactor,
+		tokenizer:  tok,
+		kvStore:    kvStore,
+		passeur:    pas,
+		presets:    pm,
+		apiPresets: apiPM,
+		providers:  providers.NewManager(filepath.Join(".anubis_data", "providers.json")),
 		reclaimer: rec,
 		telemetry: tel,
 		companion: companion.NewTracker(),
@@ -95,6 +99,15 @@ func (s *Server) SetLogHub(h *telemetry.LogHub) {
 
 func (s *Server) SetAgentRunner(r *agent.Runner) {
 	s.agentRunner = r
+}
+
+func (s *Server) activePresets() (*presets.Manager, bool) {
+	if s.providers != nil {
+		if _, useExt := s.providers.Active(); useExt && s.apiPresets != nil {
+			return s.apiPresets, true
+		}
+	}
+	return s.presets, false
 }
 
 func (s *Server) Handler() http.Handler {
@@ -138,6 +151,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/providers/save", s.handleSaveProvider)
 	s.mux.HandleFunc("POST /v1/providers/delete", s.handleDeleteProvider)
 	s.mux.HandleFunc("POST /v1/providers/activate", s.handleActivateProvider)
+	s.mux.HandleFunc("POST /v1/providers/models", s.handleListProviderModels)
+	s.mux.HandleFunc("GET /v1/models/local", s.handleListLocalModels)
+	s.mux.HandleFunc("POST /v1/models/local/switch", s.handleSwitchLocalModel)
+	s.mux.HandleFunc("GET /v1/hardware/autocalibrate", s.handleAutoCalibrate)
+	s.mux.HandleFunc("POST /v1/hardware/autocalibrate/apply", s.handleApplyAutoCalibrate)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -155,12 +173,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	pm, _ := s.activePresets()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":     "ok",
 		"model":      s.modelName,
 		"native_dll": s.passeur.UsingNativeDLL(),
 		"sillage":    s.passeur.SillageActive(),
-		"preset":     s.presets.Active().ID,
+		"preset":     pm.Active().ID,
 	})
 }
 
@@ -185,8 +204,9 @@ type chatCompletionReq struct {
 	MaxTokens      int                  `json:"max_tokens"`
 	Temperature    *float32             `json:"temperature"`
 	PresetID       string               `json:"preset_id,omitempty"`
-	EnableThinking bool                 `json:"enable_thinking,omitempty"`
-	AutoRoute      bool                 `json:"auto_route,omitempty"`
+	EnableThinking  bool                 `json:"enable_thinking,omitempty"`
+	ReasoningEffort string               `json:"reasoning_effort,omitempty"`
+	AutoRoute       bool                 `json:"auto_route,omitempty"`
 	AgentMode      bool                 `json:"agent_mode,omitempty"`
 	ClarifyMode    bool                 `json:"clarify_mode,omitempty"`
 	RequireConfirm bool                 `json:"require_confirm,omitempty"`
@@ -203,17 +223,20 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	preset := s.presets.Active()
+	pm, isAPI := s.activePresets()
+	preset := pm.Active()
 	if req.PresetID != "" && s.flags.EnablePresets {
-		if p, err := s.presets.SetActive(req.PresetID); err == nil {
+		if p, err := pm.SetActive(req.PresetID); err == nil {
 			preset = p
 		}
 	} else if req.AutoRoute && s.flags.EnablePresets {
 		lastTxt := req.Messages[len(req.Messages)-1].Content
-		if matchedID, ok := s.presets.MatchRouterHint(lastTxt); ok && matchedID != preset.ID {
-			if p, err := s.presets.SetActive(matchedID); err == nil {
+		if matchedID, ok := pm.MatchRouterHint(lastTxt); ok && matchedID != preset.ID {
+			if p, err := pm.SetActive(matchedID); err == nil {
 				preset = p
-				s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
+				if !isAPI {
+					s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
+				}
 				log.Printf("[RouterHint] Auto-bascule vers '%s'", p.ID)
 			}
 		}
@@ -291,8 +314,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	sysContent := preset.SystemPrompt + extraSys
 	if s.providers != nil {
 		if extProv, useExt := s.providers.Active(); useExt {
-			s.proxyExternalChat(w, r, extProv, req, sysContent)
+			s.proxyExternalChat(w, r, extProv, preset, req, sysContent)
 			return
+		}
+	}
+	if s.passeur != nil && !s.passeur.UsingLlamaBackend() && s.passeur.ModelPath() != "" {
+		if err := s.passeur.EnsureModelLoaded(); err != nil {
+			log.Printf("[Passeur] Chargement différé impossible: %v", err)
+		} else if s.flags.EnablePreheat && !s.flags.MVPMode {
+			_, _, _ = s.passeur.Preheat(preset.PinnedExperts, preset.ExpertVRAMBudgetMB)
 		}
 	}
 	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
@@ -429,7 +459,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			res, err := s.passeur.GenerateStream(r.Context(), promptTokens, curPrompt, preset, req.MaxTokens, emitPiece)
 			if err != nil {
 				if r.Context().Err() != nil {
-					log.Printf("[Chat][STOP] génération interrompue par l'utilisateur après %d tokens", tokCount)
+					durS := time.Since(firstTokAt).Seconds()
+					if firstTokAt.IsZero() {
+						durS = time.Since(streamStart).Seconds()
+					}
+					spd := 0.0
+					if durS > 0.05 && tokCount > 1 {
+						spd = float64(tokCount-1) / durS
+					}
+					log.Printf("[Chat][STOP] génération interrompue après %d tokens (dur=%.1fs, avg=%.1f tok/s)", tokCount, durS, spd)
 					return
 				}
 				_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
@@ -763,9 +801,15 @@ func (s *Server) recordMetricsAfterGen(res passeur.GenerateResult, compactMs flo
 }
 
 func (s *Server) handleListPresets(w http.ResponseWriter, _ *http.Request) {
+	pm, isAPI := s.activePresets()
+	scope := "local"
+	if isAPI {
+		scope = "api"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":  s.presets.Active().ID,
-		"presets": s.presets.List(),
+		"active":  pm.Active().ID,
+		"scope":   scope,
+		"presets": pm.List(),
 	})
 }
 
@@ -779,9 +823,28 @@ func (s *Server) handleActivatePreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := s.presets.SetActive(body.PresetID)
+	pm, isAPI := s.activePresets()
+	p, err := pm.SetActive(body.PresetID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if isAPI {
+		switchMs := float64(time.Since(t0).Microseconds()) / 1000.0
+		s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+			ts.ActivePreset = p.ID
+			ts.PowerProfile = "api"
+			ts.PresetSwitchMs = switchMs
+		})
+		log.Printf("[Preset][API] Activé '%s' (temp=%.2f, max_tokens=%d, switch=%.2fms)",
+			p.ID, p.Sampling.Temperature, p.Thinking.MaxOutputTokens, switchMs)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"preset":        p.ID,
+			"scope":         "api",
+			"switch_ms":     switchMs,
+			"power_profile": "api",
+		})
 		return
 	}
 
@@ -852,17 +915,20 @@ func (s *Server) handleUpdatePreset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
 		return
 	}
-	p, err := s.presets.UpdateActive(patch)
+	pm, isAPI := s.activePresets()
+	p, err := pm.UpdateActive(patch)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	threads := uint32(p.Thermal.MaxCPUThreads)
-	if threads > 0 {
-		s.passeur.SetThreads(threads, 8)
+	if !isAPI {
+		threads := uint32(p.Thermal.MaxCPUThreads)
+		if threads > 0 {
+			s.passeur.SetThreads(threads, 8)
+		}
 	}
-	log.Printf("[Preset] Paramètres mis à jour sur '%s' (threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d)",
-		p.ID, p.Thermal.MaxCPUThreads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens)
+	log.Printf("[Preset] Paramètres mis à jour sur '%s' (api=%v, threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d)",
+		p.ID, isAPI, p.Thermal.MaxCPUThreads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens)
 	writeJSON(w, http.StatusOK, map[string]any{"preset": p})
 }
 
@@ -872,12 +938,13 @@ func (s *Server) handleCreatePreset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
 		return
 	}
-	p, err := s.presets.CreateCustom(req)
+	pm, isAPI := s.activePresets()
+	p, err := pm.CreateCustom(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	log.Printf("[Preset] Preset custom créé: '%s' (%s, threads=%d, temp=%.2f)", p.Name, p.ID, p.Thermal.MaxCPUThreads, p.Sampling.Temperature)
+	log.Printf("[Preset] Preset custom créé: '%s' (%s, api=%v, threads=%d, temp=%.2f)", p.Name, p.ID, isAPI, p.Thermal.MaxCPUThreads, p.Sampling.Temperature)
 	writeJSON(w, http.StatusOK, map[string]any{"preset": p})
 }
 
@@ -889,7 +956,8 @@ func (s *Server) handleDeletePreset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset_id requis"})
 		return
 	}
-	active, err := s.presets.DeleteCustom(body.PresetID)
+	pm, _ := s.activePresets()
+	active, err := pm.DeleteCustom(body.PresetID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1231,18 +1299,36 @@ func (s *Server) handleCompanionTick(w http.ResponseWriter, r *http.Request) {
 		{Role: "system", Content: voicePreset.SystemPrompt},
 		{Role: "user", Content: userObs},
 	}
-	formatted := s.formatPrompt(msgs, false)
-	toks := s.tokenizer.Encode(formatted)
+	var rawTxt string
+	if s.providers != nil {
+		if extProv, useExt := s.providers.Active(); useExt {
+			txtOut, extErr := s.generateExternalText(r.Context(), extProv, voicePreset, msgs, 140)
+			if extErr != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": extErr.Error()})
+				return
+			}
+			rawTxt = txtOut
+		}
+	}
+	if rawTxt == "" {
+		if !s.passeur.UsingLlamaBackend() {
+			writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": "local_model_not_loaded"})
+			return
+		}
+		formatted := s.formatPrompt(msgs, false)
+		toks := s.tokenizer.Encode(formatted)
 
-	s.telemetry.SetActive(true)
-	res, err := s.passeur.GenerateStream(r.Context(), toks, formatted, voicePreset, 110, nil)
-	s.telemetry.SetActive(false)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": err.Error()})
-		return
+		s.telemetry.SetActive(true)
+		res, err := s.passeur.GenerateStream(r.Context(), toks, formatted, voicePreset, 110, nil)
+		s.telemetry.SetActive(false)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"speak": false, "reason": err.Error()})
+			return
+		}
+		rawTxt = res.Text
 	}
 
-	txt := res.Text
+	txt := rawTxt
 	if idx := strings.LastIndex(txt, "</think>"); idx != -1 {
 		txt = txt[idx+len("</think>"):]
 	}
@@ -1710,19 +1796,107 @@ func (s *Server) handleActivateProvider(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	log.Printf("[Provider] Moteur actif basculé vers: %s", s.providers.ActiveID())
-	writeJSON(w, http.StatusOK, map[string]any{"active": s.providers.ActiveID()})
+	if (body.ID == "" || body.ID == "local") && s.passeur != nil && !s.passeur.UsingLlamaBackend() && s.passeur.ModelPath() != "" {
+		if err := s.passeur.EnsureModelLoaded(); err != nil {
+			log.Printf("[Passeur] Échec chargement différé sur bascule local: %v", err)
+		} else if s.flags.EnablePreheat && !s.flags.MVPMode {
+			p := s.presets.Active()
+			_, _, _ = s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
+		}
+	} else if body.ID != "" && body.ID != "local" && s.passeur != nil && s.passeur.UsingLlamaBackend() {
+		s.passeur.UnloadModel()
+	}
+	pm, _ := s.activePresets()
+	s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+		ts.ActivePreset = pm.Active().ID
+	})
+	log.Printf("[Provider] Moteur actif basculé vers: %s (preset=%s)", s.providers.ActiveID(), pm.Active().ID)
+	writeJSON(w, http.StatusOK, map[string]any{"active": s.providers.ActiveID(), "preset": pm.Active().ID})
 }
 
-func (s *Server) proxyExternalChat(w http.ResponseWriter, r *http.Request, prov providers.ExternalProvider, req chatCompletionReq, sysContent string) {
+func (s *Server) generateExternalText(ctx context.Context, prov providers.ExternalProvider, preset engine.CalibrationPreset, msgs []balance.Message, maxTok int) (string, error) {
+	if prov.APIKey == "" {
+		return "", fmt.Errorf("clé API manquante pour %s", prov.Name)
+	}
+	type extMsg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	outMsgs := make([]extMsg, 0, len(msgs))
+	for _, m := range msgs {
+		outMsgs = append(outMsgs, extMsg{Role: m.Role, Content: m.Content})
+	}
+	if maxTok <= 0 {
+		maxTok = 256
+	}
+	payload := map[string]any{
+		"model":       prov.Model,
+		"messages":    outMsgs,
+		"stream":      false,
+		"temperature": preset.Sampling.Temperature,
+		"max_tokens":  maxTok,
+	}
+	if prov.Kind == "openrouter" {
+		payload["reasoning"] = map[string]any{"effort": "minimal"}
+	} else if prov.Kind == "mistral" {
+		payload["reasoning_effort"] = "low"
+	}
+	bodyBytes, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(prov.BaseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+prov.APIKey)
+	if prov.Kind == "openrouter" {
+		req.Header.Set("HTTP-Referer", "http://127.0.0.1:8080")
+		req.Header.Set("X-Title", "Anubis")
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("%s (%d): %s", prov.Name, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", fmt.Errorf("réponse vide")
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
+func (s *Server) proxyExternalChat(w http.ResponseWriter, r *http.Request, prov providers.ExternalProvider, preset engine.CalibrationPreset, req chatCompletionReq, sysContent string) {
 	if prov.APIKey == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "clé API manquante pour " + prov.Name})
 		return
 	}
 
+	type extToolCall struct {
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
 	type extMsg struct {
-		Role    string `json:"role"`
-		Content any    `json:"content"`
+		Role       string        `json:"role"`
+		Content    any           `json:"content,omitempty"`
+		ToolCalls  []extToolCall `json:"tool_calls,omitempty"`
+		ToolCallID string        `json:"tool_call_id,omitempty"`
 	}
 	outMsgs := make([]extMsg, 0, len(req.Messages)+1)
 	if sysContent != "" {
@@ -1749,63 +1923,518 @@ func (s *Server) proxyExternalChat(w http.ResponseWriter, r *http.Request, prov 
 		}
 	}
 
-	payload := map[string]any{
-		"model":    prov.Model,
-		"messages": outMsgs,
-		"stream":   req.Stream,
+	maxTok := req.MaxTokens
+	if maxTok <= 0 {
+		maxTok = preset.Thinking.MaxOutputTokens
+		if maxTok < 16384 {
+			maxTok = 16384
+		}
 	}
-	if req.MaxTokens > 0 {
-		payload["max_tokens"] = req.MaxTokens
-	}
+	temp := preset.Sampling.Temperature
 	if req.Temperature != nil {
-		payload["temperature"] = *req.Temperature
+		temp = *req.Temperature
 	}
 
-	bodyBytes, _ := json.Marshal(payload)
-	endpoint := strings.TrimRight(prov.BaseURL, "/") + "/chat/completions"
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+	payload := map[string]any{
+		"model":       prov.Model,
+		"messages":    outMsgs,
+		"stream":      req.Stream,
+		"temperature": temp,
 	}
-	upReq.Header.Set("Content-Type", "application/json")
-	upReq.Header.Set("Authorization", "Bearer "+prov.APIKey)
+	if maxTok > 0 {
+		payload["max_tokens"] = maxTok
+	}
+	if req.Stream {
+		payload["stream_options"] = map[string]any{"include_usage": true}
+	}
+	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	if effort == "" || effort == "auto" {
+		if !req.EnableThinking {
+			if prov.Kind == "openrouter" {
+				effort = "minimal"
+			} else if prov.Kind == "mistral" {
+				effort = "low"
+			}
+		}
+	}
+	if effort != "" && effort != "auto" {
+		if prov.Kind == "openrouter" {
+			payload["reasoning"] = map[string]any{"effort": effort}
+		} else {
+			payload["reasoning_effort"] = effort
+		}
+	}
+	if req.AgentMode && s.agentRunner != nil {
+		tools := s.agentRunner.OpenAITools(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
+		if len(tools) > 0 {
+			payload["tools"] = tools
+			payload["tool_choice"] = "auto"
+		}
+	}
 
-	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(upReq)
+	doRequest := func(p map[string]any) (*http.Response, error) {
+		bodyBytes, _ := json.Marshal(p)
+		endpoint := strings.TrimRight(prov.BaseURL, "/") + "/chat/completions"
+		log.Printf("[Provider][REQ] %s (%s) -> %s (model=%s, preset=%s, temp=%.2f, max_tok=%d, stream=%v, msgs=%d)",
+			prov.Name, prov.Kind, endpoint, prov.Model, preset.ID, temp, maxTok, req.Stream, len(outMsgs))
+		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, err
+		}
+		upReq.Header.Set("Content-Type", "application/json")
+		upReq.Header.Set("Authorization", "Bearer "+prov.APIKey)
+		if prov.Kind == "openrouter" {
+			upReq.Header.Set("HTTP-Referer", "http://127.0.0.1:8080")
+			upReq.Header.Set("X-Title", "Anubis")
+		}
+		return (&http.Client{Timeout: 120 * time.Second}).Do(upReq)
+	}
+
+	t0 := time.Now()
+	resp, err := doRequest(payload)
 	if err != nil {
+		log.Printf("[Provider][ERR] Réseau %s: %v", prov.Name, err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		lowErr := strings.ToLower(string(errRaw))
+		if strings.Contains(lowErr, "reasoning") || strings.Contains(lowErr, "effort") || strings.Contains(lowErr, "stream_options") {
+			delete(payload, "reasoning")
+			delete(payload, "reasoning_effort")
+			delete(payload, "stream_options")
+			log.Printf("[Provider][RETRY] %s sans paramètres optionnels rejetés", prov.Name)
+			resp, err = doRequest(payload)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+		} else {
+			errMsg := strings.TrimSpace(string(errRaw))
+			log.Printf("[Provider][ERR] %s HTTP 400: %s", prov.Name, errMsg)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("%s (400): %s", prov.Name, errMsg)})
+			return
+		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		writeJSON(w, resp.StatusCode, map[string]string{"error": fmt.Sprintf("%s (%d): %s", prov.Name, resp.StatusCode, strings.TrimSpace(string(errRaw)))})
+		errMsg := strings.TrimSpace(string(errRaw))
+		log.Printf("[Provider][ERR] %s HTTP %d: %s", prov.Name, resp.StatusCode, errMsg)
+		writeJSON(w, resp.StatusCode, map[string]string{"error": fmt.Sprintf("%s (%d): %s", prov.Name, resp.StatusCode, errMsg)})
 		return
 	}
 
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = io.Copy(w, resp.Body)
+		n, _ := io.Copy(w, resp.Body)
+		log.Printf("[Provider][OK] %s HTTP %d bytes=%d dur=%s", prov.Name, resp.StatusCode, n, time.Since(t0).Round(time.Millisecond))
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 	flusher, _ := w.(http.Flusher)
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		_, _ = fmt.Fprintf(w, "%s\n", line)
-		if line == "" && flusher != nil {
-			flusher.Flush()
+
+	hasTools := req.AgentMode && s.agentRunner != nil
+	maxSteps := 1
+	if hasTools {
+		maxSteps = s.agentRunner.MaxSteps()
+	}
+
+	var totalBytes int
+	firstChunk := true
+	for step := 0; step < maxSteps; step++ {
+		if step > 0 {
+			payload["messages"] = outMsgs
+			resp, err = doRequest(payload)
+			if err != nil {
+				_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", err.Error())
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+			if resp.StatusCode >= 400 {
+				errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				_, _ = fmt.Fprintf(w, "data: {\"error\":%q}\n\n", strings.TrimSpace(string(errRaw)))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+		}
+
+		reader := bufio.NewReaderSize(resp.Body, 4096)
+		var stepText strings.Builder
+		tcMap := make(map[int]*extToolCall)
+		var tcOrder []int
+
+		for {
+			line, rErr := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				if firstChunk {
+					firstChunk = false
+					log.Printf("[Provider][TTFT] %s first_byte=%s", prov.Name, time.Since(t0).Round(time.Millisecond))
+				}
+				totalBytes += len(line)
+				trimmed := strings.TrimSpace(string(line))
+				if hasTools && strings.HasPrefix(trimmed, "data:") {
+					pl := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+					if pl == "[DONE]" {
+						if rErr != nil {
+							break
+						}
+						continue
+					}
+					var chunk struct {
+						Choices []struct {
+							Delta struct {
+								Content   string `json:"content"`
+								ToolCalls []struct {
+									Index    int    `json:"index"`
+									ID       string `json:"id"`
+									Type     string `json:"type"`
+									Function struct {
+										Name      string `json:"name"`
+										Arguments string `json:"arguments"`
+									} `json:"function"`
+								} `json:"tool_calls"`
+							} `json:"delta"`
+						} `json:"choices"`
+					}
+					if json.Unmarshal([]byte(pl), &chunk) == nil && len(chunk.Choices) > 0 {
+						d := chunk.Choices[0].Delta
+						if d.Content != "" {
+							stepText.WriteString(d.Content)
+						}
+						for _, tcDelta := range d.ToolCalls {
+							cur, ok := tcMap[tcDelta.Index]
+							if !ok {
+								cur = &extToolCall{ID: tcDelta.ID, Type: "function"}
+								tcMap[tcDelta.Index] = cur
+								tcOrder = append(tcOrder, tcDelta.Index)
+							}
+							if tcDelta.ID != "" {
+								cur.ID = tcDelta.ID
+							}
+							if tcDelta.Function.Name != "" {
+								cur.Function.Name += tcDelta.Function.Name
+							}
+							if tcDelta.Function.Arguments != "" {
+								cur.Function.Arguments += tcDelta.Function.Arguments
+							}
+						}
+						if len(d.ToolCalls) > 0 && d.Content == "" {
+							if rErr != nil {
+								break
+							}
+							continue
+						}
+					}
+				}
+				_, _ = w.Write(line)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rErr != nil {
+				break
+			}
+		}
+		resp.Body.Close()
+
+		if !hasTools || len(tcOrder) == 0 {
+			if hasTools {
+				_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			break
+		}
+
+		sort.Ints(tcOrder)
+		var callList []extToolCall
+		for _, idx := range tcOrder {
+			callList = append(callList, *tcMap[idx])
+		}
+		outMsgs = append(outMsgs, extMsg{
+			Role:      "assistant",
+			Content:   stepText.String(),
+			ToolCalls: callList,
+		})
+		for _, call := range callList {
+			var argsMap map[string]any
+			_ = json.Unmarshal([]byte(call.Function.Arguments), &argsMap)
+			tc := agent.ToolCall{Name: call.Function.Name, Arguments: argsMap}
+			toolOut := s.executeAgentTool(r.Context(), tc, preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
+			trace := fmt.Sprintf("\n> **[Agent · `%s`]**\n", call.Function.Name)
+			chunkBytes, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{{"delta": map[string]any{"content": trace}}},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunkBytes)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			log.Printf("[Agent][API] step=%d tool=%s len=%d", step+1, call.Function.Name, len(toolOut))
+			outMsgs = append(outMsgs, extMsg{
+				Role:       "tool",
+				ToolCallID: call.ID,
+				Content:    toolOut,
+			})
 		}
 	}
 	if flusher != nil {
 		flusher.Flush()
 	}
+	log.Printf("[Provider][OK] %s HTTP %d stream_bytes=%d dur=%s", prov.Name, resp.StatusCode, totalBytes, time.Since(t0).Round(time.Millisecond))
+}
+
+type localModelEntry struct {
+	Name   string  `json:"name"`
+	Path   string  `json:"path"`
+	SizeGB float64 `json:"size_gb"`
+}
+
+var shardSuffixRe = regexp.MustCompile(`-(\d{5})-of-(\d{5})\.gguf$`)
+
+func scanLocalGGUFModels(currentPath string) []localModelEntry {
+	roots := make([]string, 0, 8)
+	seenRoot := make(map[string]bool)
+	addRoot := func(p string) {
+		if p == "" {
+			return
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return
+		}
+		low := strings.ToLower(abs)
+		if seenRoot[low] {
+			return
+		}
+		if st, err := os.Stat(abs); err == nil && st.IsDir() {
+			seenRoot[low] = true
+			roots = append(roots, abs)
+		}
+	}
+
+	if currentPath != "" {
+		dir := filepath.Dir(currentPath)
+		addRoot(dir)
+		addRoot(filepath.Dir(dir))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		addRoot(filepath.Join(home, "Documents"))
+		addRoot(filepath.Join(home, "Models"))
+		addRoot(filepath.Join(home, "Downloads"))
+		addRoot(filepath.Join(home, ".lmstudio", "models"))
+		addRoot(filepath.Join(home, ".cache", "lm-studio", "models"))
+	}
+	addRoot(".")
+
+	seenPath := make(map[string]bool)
+	var out []localModelEntry
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > 3 {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			full := filepath.Join(dir, e.Name())
+			if e.IsDir() {
+				if strings.HasPrefix(e.Name(), ".") || strings.EqualFold(e.Name(), "node_modules") {
+					continue
+				}
+				walk(full, depth+1)
+				continue
+			}
+			low := strings.ToLower(e.Name())
+			if !strings.HasSuffix(low, ".gguf") {
+				continue
+			}
+			// Pour les modèles multi-shards, ne lister que le premier shard (-00001-of-XXXXX.gguf)
+			if m := shardSuffixRe.FindStringSubmatch(low); len(m) == 3 && m[1] != "00001" {
+				continue
+			}
+			abs, err := filepath.Abs(full)
+			if err != nil {
+				abs = full
+			}
+			key := strings.ToLower(abs)
+			if seenPath[key] {
+				continue
+			}
+			seenPath[key] = true
+			var sizeGB float64
+			if info, err := e.Info(); err == nil {
+				sizeGB = float64(info.Size()) / (1024 * 1024 * 1024)
+			}
+			out = append(out, localModelEntry{
+				Name:   e.Name(),
+				Path:   abs,
+				SizeGB: sizeGB,
+			})
+		}
+	}
+	for _, r := range roots {
+		walk(r, 0)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
+}
+
+func (s *Server) handleListLocalModels(w http.ResponseWriter, r *http.Request) {
+	curPath := ""
+	if s.passeur != nil {
+		curPath = s.passeur.ModelPath()
+	}
+	models := scanLocalGGUFModels(curPath)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"current":      s.modelName,
+		"current_path": curPath,
+		"models":       models,
+	})
+}
+
+func (s *Server) handleSwitchLocalModel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Path) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chemin path requis"})
+		return
+	}
+	if s.passeur == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Passeur indisponible"})
+		return
+	}
+	if err := s.passeur.SwitchModel(body.Path); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.modelName = filepath.Base(body.Path)
+	if s.flags.EnablePreheat && !s.flags.MVPMode {
+		p := s.presets.Active()
+		_, _, _ = s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
+	}
+	if s.providers != nil {
+		_ = s.providers.SetActive("local")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"model": s.modelName,
+		"path":  body.Path,
+	})
+}
+
+func (s *Server) handleListProviderModels(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProviderID string `json:"provider_id"`
+		BaseURL    string `json:"base_url"`
+		APIKey     string `json:"api_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	baseURL := strings.TrimSpace(body.BaseURL)
+	apiKey := strings.TrimSpace(body.APIKey)
+	if body.ProviderID != "" && s.providers != nil {
+		if p, ok := s.providers.Get(body.ProviderID); ok {
+			if baseURL == "" {
+				baseURL = p.BaseURL
+			}
+			if apiKey == "" {
+				apiKey = p.APIKey
+			}
+		}
+	}
+	if baseURL == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base_url requis"})
+		return
+	}
+	endpoint := strings.TrimRight(baseURL, "/") + "/models"
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if apiKey != "" {
+		upReq.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(upReq)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if resp.StatusCode >= 400 {
+		writeJSON(w, resp.StatusCode, map[string]string{"error": fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))})
+		return
+	}
+	var parsed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "réponse /models invalide"})
+		return
+	}
+	models := make([]string, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		if m.ID != "" {
+			models = append(models, m.ID)
+		}
+	}
+	sort.Strings(models)
+	writeJSON(w, http.StatusOK, map[string]any{"models": models, "count": len(models)})
+}
+
+func (s *Server) handleAutoCalibrate(w http.ResponseWriter, _ *http.Request) {
+	curPath := ""
+	if s.passeur != nil {
+		curPath = s.passeur.ModelPath()
+	}
+	snap := s.telemetry.Snapshot()
+	cal := passeur.ComputeAutoCalibration(curPath, snap.VRAMTotalMB, snap.VRAMUsedMB)
+	writeJSON(w, http.StatusOK, cal)
+}
+
+func (s *Server) handleApplyAutoCalibrate(w http.ResponseWriter, _ *http.Request) {
+	curPath := ""
+	if s.passeur != nil {
+		curPath = s.passeur.ModelPath()
+	}
+	snap := s.telemetry.Snapshot()
+	cal := passeur.ComputeAutoCalibration(curPath, snap.VRAMTotalMB, snap.VRAMUsedMB)
+	thr := int(cal.RecommendedThreads)
+	ctx := int(cal.RecommendedCtx)
+	p, err := s.presets.UpdateActive(presets.PresetPatch{
+		MaxCPUThreads:    &thr,
+		MaxContextTokens: &ctx,
+	})
+	if err == nil && s.passeur != nil {
+		s.passeur.SetThreads(cal.RecommendedThreads, 12)
+		_ = s.passeur.SetVRAMBudget(cal.RecommendedVRAMMB)
+	}
+	log.Printf("[AutoCalibrate] Appliqué: %s", cal.Summary)
+	writeJSON(w, http.StatusOK, map[string]any{"calibration": cal, "preset": p})
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.

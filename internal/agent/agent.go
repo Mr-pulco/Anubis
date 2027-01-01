@@ -177,29 +177,120 @@ func (r *Runner) SystemInstructions(allowedTools []string) string {
 	return r.SystemInstructionsWithExec(allowedTools, r.cfg.AllowExec)
 }
 
-// SystemInstructionsWithExec permet d'activer run_command en mode approbation interactive.
-func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec bool) string {
+func activeTools(allowedTools []string, allowExec bool) []string {
 	all := []string{"list_dir", "read_file", "grep", "write_file"}
 	if allowExec {
 		all = append(all, "run_command")
 	}
-
-	active := all
-	if len(allowedTools) > 0 {
-		allowMap := make(map[string]bool, len(allowedTools))
-		for _, t := range allowedTools {
-			allowMap[strings.ToLower(strings.TrimSpace(t))] = true
-		}
-		var filtered []string
-		for _, t := range all {
-			if allowMap[t] {
-				filtered = append(filtered, t)
-			}
-		}
-		if len(filtered) > 0 {
-			active = filtered
+	if len(allowedTools) == 0 {
+		return all
+	}
+	allowMap := make(map[string]bool, len(allowedTools))
+	for _, t := range allowedTools {
+		allowMap[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+	var filtered []string
+	for _, t := range all {
+		if allowMap[t] {
+			filtered = append(filtered, t)
 		}
 	}
+	if len(filtered) > 0 {
+		return filtered
+	}
+	return all
+}
+
+// OpenAITools retourne la liste des outils au format function calling OpenAI-compat.
+func (r *Runner) OpenAITools(allowedTools []string, allowExec bool) []map[string]any {
+	active := activeTools(allowedTools, allowExec)
+	defs := map[string]map[string]any{
+		"list_dir": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "list_dir",
+				"description": "Liste les fichiers et dossiers d'un répertoire du workspace.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path": map[string]any{"type": "string", "description": "Chemin relatif (ex: .)"},
+					},
+				},
+			},
+		},
+		"read_file": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "read_file",
+				"description": "Lit le contenu d'un fichier texte.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path":       map[string]any{"type": "string", "description": "Chemin du fichier"},
+						"start_line": map[string]any{"type": "integer"},
+						"end_line":   map[string]any{"type": "integer"},
+					},
+					"required": []string{"path"},
+				},
+			},
+		},
+		"grep": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "grep",
+				"description": "Recherche un motif texte dans les fichiers du workspace.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"pattern": map[string]any{"type": "string", "description": "Motif à rechercher"},
+						"path":    map[string]any{"type": "string", "description": "Sous-dossier optionnel"},
+					},
+					"required": []string{"pattern"},
+				},
+			},
+		},
+		"write_file": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "write_file",
+				"description": "Crée ou écrit un fichier dans le workspace.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path":    map[string]any{"type": "string"},
+						"content": map[string]any{"type": "string"},
+					},
+					"required": []string{"path", "content"},
+				},
+			},
+		},
+		"run_command": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "run_command",
+				"description": "Exécute une commande shell PowerShell dans le workspace.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"command": map[string]any{"type": "string"},
+					},
+					"required": []string{"command"},
+				},
+			},
+		},
+	}
+	out := make([]map[string]any, 0, len(active))
+	for _, name := range active {
+		if d, ok := defs[name]; ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// SystemInstructionsWithExec permet d'activer run_command en mode approbation interactive.
+func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec bool) string {
+	active := activeTools(allowedTools, allowExec)
 
 	var b strings.Builder
 	b.WriteString("\n\n[MODE AGENT ANUBIS]\n")

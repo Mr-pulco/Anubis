@@ -199,6 +199,13 @@ func (m *Manager) SetActive(id string) error {
 	return nil
 }
 
+func (m *Manager) Get(id string) (ExternalProvider, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.providers[id]
+	return p, ok
+}
+
 func (m *Manager) Active() (ExternalProvider, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

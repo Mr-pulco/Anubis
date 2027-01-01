@@ -221,6 +221,17 @@ func (b *NativeBridge) LoadModel(modelPath, llamaDLLPath string, nGPULayers int3
 	return nil
 }
 
+func (b *NativeBridge) UnloadModel() error {
+	if b == nil || b.procUnloadModel == nil {
+		return nil
+	}
+	r, _, _ := b.procUnloadModel.Call()
+	if int32(r) != 0 {
+		return fmt.Errorf("anubis_unload_model erreur ABI %d", int32(r))
+	}
+	return nil
+}
+
 func (b *NativeBridge) Tokenize(text string, maxTokens uint32) ([]int32, error) {
 	if maxTokens == 0 {
 		maxTokens = 8192

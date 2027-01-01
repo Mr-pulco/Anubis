@@ -54,6 +54,7 @@ func (b *NativeBridge) SetLoadMode(mode int32) {}
 func (b *NativeBridge) LoadModel(modelPath, llamaDLLPath string, nGPULayers int32, nCtx, nThreads uint32) error {
 	return errors.New("non supporté")
 }
+func (b *NativeBridge) UnloadModel() error { return nil }
 func (b *NativeBridge) Tokenize(text string, maxTokens uint32) ([]int32, error) {
 	return nil, errors.New("non supporté")
 }

@@ -234,6 +234,10 @@ typedef struct {
     llama_token recent_gen[128];
     int recent_gen_len;
     int recent_gen_pos;
+    llama_token ngram_hist[16384];
+    int32_t ngram_len;
+    int32_t ngram3_ht[65536];
+    int32_t ngram2_ht[65536];
     llama_adapter_lora* lora_adapter;
     llama_sampler* grammar_smpl;
     llama_token_data* g_tok_data;
@@ -504,6 +508,10 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.op_offload = true;
     cparams.moe_cache_size = 0;
 
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#endif
+
     g_llama.ctx = g_llama.init_from_model(g_llama.model, cparams);
     if (!g_llama.ctx) {
         anubis_llama_unload();
@@ -612,6 +620,9 @@ int anubis_llama_kv_clear(void) {
     g_llama.spec_backoff = 16;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
+    g_llama.ngram_len = 0;
+    memset(g_llama.ngram3_ht, 0, sizeof(g_llama.ngram3_ht));
+    memset(g_llama.ngram2_ht, 0, sizeof(g_llama.ngram2_ht));
     g_llama.sum_nll = 0.0;
     g_llama.nll_count = 0;
     return ANUBIS_OK;
@@ -742,6 +753,33 @@ int anubis_llama_prefill(const int32_t* tokens, uint32_t count) {
     g_llama.has_mtp_draft = 0;
     g_llama.recent_gen_len = 0;
     g_llama.recent_gen_pos = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (g_llama.ngram_len >= 16384) {
+            memmove(g_llama.ngram_hist, g_llama.ngram_hist + 8192, 8192 * sizeof(llama_token));
+            g_llama.ngram_len = 8192;
+            memset(g_llama.ngram3_ht, 0, sizeof(g_llama.ngram3_ht));
+            memset(g_llama.ngram2_ht, 0, sizeof(g_llama.ngram2_ht));
+            for (int32_t k = 1; k < g_llama.ngram_len; ++k) {
+                uint32_t h2 = ((uint32_t)g_llama.ngram_hist[k - 1] * 2654435761u ^ (uint32_t)g_llama.ngram_hist[k] * 2246822519u) & 0xFFFFu;
+                g_llama.ngram2_ht[h2] = k + 1;
+                if (k >= 2) {
+                    uint32_t h3 = (h2 * 1315423911u ^ (uint32_t)g_llama.ngram_hist[k - 2] * 3266489917u) & 0xFFFFu;
+                    g_llama.ngram3_ht[h3] = k + 1;
+                }
+            }
+        }
+        int32_t n = g_llama.ngram_len;
+        g_llama.ngram_hist[n] = tokens[i];
+        g_llama.ngram_len = n + 1;
+        if (n >= 1) {
+            uint32_t h2 = ((uint32_t)g_llama.ngram_hist[n - 1] * 2654435761u ^ (uint32_t)tokens[i] * 2246822519u) & 0xFFFFu;
+            g_llama.ngram2_ht[h2] = n + 1;
+        }
+        if (n >= 2) {
+            uint32_t h3 = (((uint32_t)g_llama.ngram_hist[n - 1] * 2654435761u ^ (uint32_t)tokens[i] * 2246822519u) * 1315423911u ^ (uint32_t)g_llama.ngram_hist[n - 2] * 3266489917u) & 0xFFFFu;
+            g_llama.ngram3_ht[h3] = n + 1;
+        }
+    }
     return ANUBIS_OK;
 }
 
@@ -754,10 +792,64 @@ static uint32_t llama_rand(uint32_t* s) {
     return x;
 }
 
+static void ngram_record_token(llama_token tok) {
+    if (g_llama.ngram_len >= 16384) {
+        memmove(g_llama.ngram_hist, g_llama.ngram_hist + 8192, 8192 * sizeof(llama_token));
+        g_llama.ngram_len = 8192;
+        memset(g_llama.ngram3_ht, 0, sizeof(g_llama.ngram3_ht));
+        memset(g_llama.ngram2_ht, 0, sizeof(g_llama.ngram2_ht));
+        for (int32_t k = 1; k < g_llama.ngram_len; ++k) {
+            uint32_t h2 = ((uint32_t)g_llama.ngram_hist[k - 1] * 2654435761u ^ (uint32_t)g_llama.ngram_hist[k] * 2246822519u) & 0xFFFFu;
+            g_llama.ngram2_ht[h2] = k + 1;
+            if (k >= 2) {
+                uint32_t h3 = (h2 * 1315423911u ^ (uint32_t)g_llama.ngram_hist[k - 2] * 3266489917u) & 0xFFFFu;
+                g_llama.ngram3_ht[h3] = k + 1;
+            }
+        }
+    }
+    int32_t n = g_llama.ngram_len;
+    g_llama.ngram_hist[n] = tok;
+    g_llama.ngram_len = n + 1;
+    if (n >= 1) {
+        uint32_t h2 = ((uint32_t)g_llama.ngram_hist[n - 1] * 2654435761u ^ (uint32_t)tok * 2246822519u) & 0xFFFFu;
+        g_llama.ngram2_ht[h2] = n + 1;
+    }
+    if (n >= 2) {
+        uint32_t h3 = (((uint32_t)g_llama.ngram_hist[n - 1] * 2654435761u ^ (uint32_t)tok * 2246822519u) * 1315423911u ^ (uint32_t)g_llama.ngram_hist[n - 2] * 3266489917u) & 0xFFFFu;
+        g_llama.ngram3_ht[h3] = n + 1;
+    }
+}
+
+static uint32_t ngram_lookup_draft(llama_token t2, llama_token t1, llama_token t0, int32_t* out, uint32_t max_draft) {
+    int32_t n = g_llama.ngram_len;
+    if (n < 5 || max_draft == 0) return 0;
+
+    /* 4-gram strict haute confiance : indexé par 3-gram, vérifié sur 4 tokens consécutifs exacts */
+    uint32_t h2 = ((uint32_t)t1 * 2654435761u ^ (uint32_t)t0 * 2246822519u) & 0xFFFFu;
+    uint32_t h3 = (h2 * 1315423911u ^ (uint32_t)t2 * 3266489917u) & 0xFFFFu;
+    int32_t pos = g_llama.ngram3_ht[h3] - 1;
+    if (pos >= 3 && pos + 1 < n - 1) {
+        if (g_llama.ngram_hist[pos - 3] == g_llama.ngram_hist[n - 4] &&
+            g_llama.ngram_hist[pos - 2] == t2 &&
+            g_llama.ngram_hist[pos - 1] == t1 &&
+            g_llama.ngram_hist[pos] == t0) {
+            uint32_t copied = 0;
+            while (copied < max_draft && pos + 1 + (int32_t)copied < n) {
+                llama_token cand = g_llama.ngram_hist[pos + 1 + (int32_t)copied];
+                if (anubis_llama_is_eos(cand)) break;
+                out[copied++] = cand;
+            }
+            return copied;
+        }
+    }
+    return 0;
+}
+
 static void record_recent_token(llama_token tok) {
     g_llama.recent_gen[g_llama.recent_gen_pos] = tok;
     g_llama.recent_gen_pos = (g_llama.recent_gen_pos + 1) % 128;
     if (g_llama.recent_gen_len < 128) g_llama.recent_gen_len++;
+    ngram_record_token(tok);
 }
 
 static int32_t sample_logits_fast(float* logits, int32_t n, float temperature, float top_p, float repeat_penalty) {
@@ -965,31 +1057,52 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
         return ANUBIS_ERR_NO_BACKEND;
     }
 
-    /* Construit le batch local optimal (max 3 tokens, équivalent --spec-draft-n-max 2) :
-       au-delà, les misses GDN surchargent le GPU (87°C) et font baisser les tok/s. */
+    /* Construit le batch spéculatif in-process :
+       - MTP blk.40 (soumis au cooldown adaptatif en cas de misses répétés)
+       - 5-gram strict C (coût lookup ~100ns, toujours actif dès qu'un motif de 5 tokens se répète) */
     int32_t local_in[3];
     uint32_t local_cnt = 1;
     local_in[0] = input_tokens[0];
+    if (g_llama.ngram_len == 0 || g_llama.ngram_hist[g_llama.ngram_len - 1] != local_in[0]) {
+        ngram_record_token(local_in[0]);
+    }
 
-    /* Garde-fou adaptatif : si les drafts sont rejetés en série, passe temporairement
-       en décodage pur 1-token (plancher ~26+ tok/s sans coût de rollback ni MTP). */
     if (g_llama.spec_cooldown > 0) {
         g_llama.spec_cooldown--;
         g_llama.has_mtp_draft = 0;
-    } else if (!g_llama.spec_disabled && g_llama.spec_batch_ready && g_llama.memory_seq_rm && g_llama.get_memory) {
-        if (g_llama.has_mtp_draft) {
+    }
+
+    if (!g_llama.spec_disabled && g_llama.spec_batch_ready && g_llama.memory_seq_rm && g_llama.get_memory) {
+        int32_t n = g_llama.ngram_len;
+        llama_token p1 = (n >= 2) ? g_llama.ngram_hist[n - 2] : 0;
+        llama_token p2 = (n >= 3) ? g_llama.ngram_hist[n - 3] : 0;
+
+        if (g_llama.spec_cooldown == 0 && g_llama.has_mtp_draft) {
             local_in[1] = g_llama.mtp_draft_tok;
             local_cnt = 2;
             g_llama.has_mtp_draft = 0;
-            if (count > 2 && input_tokens[1] == local_in[1]) {
+            int32_t ng_pos = g_llama.ngram3_ht[(((uint32_t)local_in[0] * 2654435761u ^ (uint32_t)local_in[1] * 2246822519u) * 1315423911u ^ (uint32_t)p1 * 3266489917u) & 0xFFFFu] - 1;
+            if (ng_pos >= 3 && ng_pos + 1 < n &&
+                g_llama.ngram_hist[ng_pos - 3] == p2 &&
+                g_llama.ngram_hist[ng_pos - 2] == p1 &&
+                g_llama.ngram_hist[ng_pos - 1] == local_in[0] &&
+                g_llama.ngram_hist[ng_pos] == local_in[1] &&
+                !anubis_llama_is_eos(g_llama.ngram_hist[ng_pos + 1])) {
+                local_in[2] = g_llama.ngram_hist[ng_pos + 1];
+                local_cnt = 3;
+            } else if (count > 2 && input_tokens[1] == local_in[1]) {
                 local_in[2] = input_tokens[2];
                 local_cnt = 3;
             }
-        } else if (count > 1) {
-            uint32_t max_ng = (g_llama.spec_miss_streak >= 2) ? 2 : 3;
-            local_cnt = count > max_ng ? max_ng : count;
-            for (uint32_t i = 1; i < local_cnt; ++i) {
-                local_in[i] = input_tokens[i];
+        } else {
+            uint32_t ng = ngram_lookup_draft(p2, p1, local_in[0], &local_in[1], 2);
+            if (ng > 0) {
+                local_cnt += ng;
+            } else if (count > 1) {
+                uint32_t extra = count - 1;
+                if (extra > 2) extra = 2;
+                for (uint32_t i = 0; i < extra; ++i) local_in[1 + i] = input_tokens[1 + i];
+                local_cnt += extra;
             }
         }
     }

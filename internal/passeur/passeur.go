@@ -34,6 +34,7 @@ type Config struct {
 	CPUThreads         uint32
 	UseCUDA            bool
 	DirectIO           bool
+	DeferLoad          bool
 	Flags              engine.FeatureFlags
 }
 
@@ -129,7 +130,7 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 		}
 	}
 
-	if cfg.LlamaServerPath != "" && cfg.ModelPath != "" {
+	if cfg.LlamaServerPath != "" && cfg.ModelPath != "" && !cfg.DeferLoad {
 		sc, scErr := StartSidecar(cfg.LlamaServerPath, cfg.ModelPath, cfg.ContextSize, cfg.CPUThreads)
 		if scErr != nil {
 			log.Printf("[Passeur][MTP] Échec sidecar: %v (bascule sur llama.dll)", scErr)
@@ -155,7 +156,9 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 			DoubleBufferMB:     16,
 		}); initErr == nil {
 			p.bridge = bridge
-			if cfg.ModelPath != "" && p.sidecar == nil {
+			if cfg.ModelPath != "" && p.sidecar == nil && cfg.DeferLoad {
+				log.Printf("[Passeur] Chargement GGUF différé (API Cloud active au démarrage) : %s", filepath.Base(cfg.ModelPath))
+			} else if cfg.ModelPath != "" && p.sidecar == nil {
 				nCtx := cfg.ContextSize
 				if nCtx == 0 {
 					nCtx = 12288
@@ -212,8 +215,8 @@ func startLoadSpinner(label string) func() time.Duration {
 				if pos >= barWidth {
 					pos = barWidth*2 - 1 - pos
 				}
-				bar := strings.Repeat("─", pos) + "━━" + strings.Repeat("─", barWidth-pos)
-				fmt.Fprintf(os.Stderr, "\r %s Chargement %s [%s] %.1fs ", frames[i%len(frames)], label, bar, time.Since(t0).Seconds())
+				bar := strings.Repeat("─", pos) + "\x1b[38;5;220m━━\x1b[0m" + strings.Repeat("─", barWidth-pos)
+				fmt.Fprintf(os.Stderr, "\r \x1b[36m%s\x1b[0m Chargement \x1b[1m%s\x1b[0m [\x1b[90m%s\x1b[0m] \x1b[32m%.1fs\x1b[0m ", frames[i%len(frames)], label, bar, time.Since(t0).Seconds())
 				i++
 			}
 		}
@@ -928,6 +931,89 @@ func (p *Passeur) Stats() CoreStats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.fallbackStats
+}
+
+func (p *Passeur) ModelPath() string {
+	p.preheatMu.Lock()
+	defer p.preheatMu.Unlock()
+	return p.cfg.ModelPath
+}
+
+// EnsureModelLoaded charge le modèle GGUF configuré s'il avait été différé au démarrage.
+func (p *Passeur) EnsureModelLoaded() error {
+	if p.UsingLlamaBackend() {
+		return nil
+	}
+	mp := p.ModelPath()
+	if mp == "" {
+		return nil
+	}
+	return p.SwitchModel(mp)
+}
+
+// UnloadModel libère le modèle GGUF de la RAM et de la VRAM tout en conservant ModelPath pour un rechargement ultérieur.
+func (p *Passeur) UnloadModel() {
+	if p.bridge == nil || !p.UsingLlamaBackend() {
+		return
+	}
+	p.preheatMu.Lock()
+	defer p.preheatMu.Unlock()
+	p.onCUDAThread(func() {
+		_ = p.bridge.UnloadModel()
+	})
+	p.kvTokens = nil
+	log.Printf("[Passeur] Modèle local déchargé de la RAM/VRAM (bascule API Cloud)")
+}
+
+// SwitchModel décharge le modèle GGUF actuel et charge un nouveau fichier GGUF à chaud sur le thread CUDA.
+func (p *Passeur) SwitchModel(newPath string) error {
+	newPath = strings.TrimSpace(newPath)
+	if newPath == "" {
+		return fmt.Errorf("chemin GGUF vide")
+	}
+	st, err := os.Stat(newPath)
+	if err != nil {
+		return fmt.Errorf("fichier introuvable: %w", err)
+	}
+	if st.IsDir() {
+		return fmt.Errorf("le chemin désigne un dossier, pas un fichier .gguf")
+	}
+	if p.bridge == nil {
+		return fmt.Errorf("anubis_core.dll non initialisé")
+	}
+
+	p.preheatMu.Lock()
+	defer p.preheatMu.Unlock()
+
+	nCtx := p.cfg.ContextSize
+	if nCtx == 0 {
+		nCtx = 12288
+	}
+	if p.cfg.DirectIO {
+		p.bridge.SetLoadMode(4)
+	} else {
+		p.bridge.SetLoadMode(0)
+	}
+	log.Printf("[Passeur] Changement de modèle GGUF -> %s", newPath)
+	stopSpin := startLoadSpinner(filepath.Base(newPath))
+	var loadErr error
+	p.onCUDAThread(func() {
+		loadErr = p.bridge.LoadModel(newPath, p.cfg.LlamaDLLPath, p.cfg.NGPULayers, nCtx, p.cfg.CPUThreads)
+	})
+	elapsed := stopSpin()
+	if loadErr != nil {
+		log.Printf("[Passeur] Échec changement modèle (%s): %v", elapsed.Round(100*time.Millisecond), loadErr)
+		return loadErr
+	}
+	p.cfg.ModelPath = newPath
+	p.kvTokens = nil
+	if info, err := InspectGGUF(newPath); err == nil {
+		p.ggufInfo = info
+	} else {
+		p.ggufInfo = nil
+	}
+	log.Printf("[Passeur] Nouveau modèle chargé en %s : %s", elapsed.Round(100*time.Millisecond), filepath.Base(newPath))
+	return nil
 }
 
 func (p *Passeur) SpeculativeAcceptRate() float64 {

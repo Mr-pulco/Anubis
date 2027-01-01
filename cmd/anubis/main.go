@@ -23,6 +23,7 @@ import (
 	"anubis/internal/engine"
 	"anubis/internal/passeur"
 	"anubis/internal/presets"
+	"anubis/internal/providers"
 	"anubis/internal/reclaimer"
 	"anubis/internal/server"
 	"anubis/internal/telemetry"
@@ -84,7 +85,8 @@ func runServe(args []string) {
 	agentDir := fs.String("agent-dir", ".", "Répertoire de travail autorisé pour le Mode Agent")
 	agentAllowExec := fs.Bool("agent-allow-exec", true, "Autoriser l'outil run_command en Mode Agent")
 	vramMB := fs.Uint("vram-budget-mb", 1400, "Budget VRAM pour les experts MoE (Mo)")
-	cpuThreads := fs.Uint("threads", 7, "Nombre de threads CPU AVX2 en décodage (7 sur Ryzen 9 5900HS)")
+	cpuThreads := fs.Uint("threads", 7, "Nombre de threads CPU AVX2 en décodage")
+	autoCal := fs.Bool("auto-calibrate", true, "Auto-calibration matériel + GGUF au démarrage")
 
 	// Feature Flags (Section 15.5)
 	mvp := fs.Bool("mvp", false, "Mode MVP strict (V0.1)")
@@ -178,18 +180,47 @@ func runServe(args []string) {
 	comp := balance.NewCompactor(tok, archStore)
 	defer comp.Close()
 
+	deferLocalLoad := false
+	if provMgr := providers.NewManager(filepath.Join(*dataDir, "providers.json")); provMgr != nil {
+		if extProv, hasExt := provMgr.Active(); hasExt {
+			deferLocalLoad = true
+			log.Printf("[Boot] API externe '%s' (%s) active par défaut — chargement du modèle local différé", extProv.Name, extProv.Model)
+		}
+	}
+
+	if *autoCal && *modelPath != "" {
+		explicit := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+		snap := tel.Snapshot()
+		cal := passeur.ComputeAutoCalibration(*modelPath, snap.VRAMTotalMB, snap.VRAMUsedMB)
+		if !explicit["threads"] {
+			*cpuThreads = uint(cal.RecommendedThreads)
+		}
+		if !explicit["ctx"] {
+			*ctxSize = uint(cal.RecommendedCtx)
+		}
+		if !explicit["vram-budget-mb"] {
+			*vramMB = uint(cal.RecommendedVRAMMB)
+		}
+		if !explicit["n-gpu-layers"] && cal.NumExperts == 0 && cal.RecommendedGPULay >= 0 {
+			*nGPULayers = int(cal.RecommendedGPULay)
+		}
+		log.Printf("[AutoCalibrate] %s", cal.Summary)
+	}
+
 	pas, err := passeur.New(passeur.Config{
 		ModelPath:       *modelPath,
 		DLLPath:         *dllPath,
 		LlamaDLLPath:    *llamaDLL,
 		LlamaServerPath: *llamaServer,
 		NGPULayers:      int32(*nGPULayers),
-		ContextSize:  uint32(*ctxSize),
-		VRAMBudgetMB: uint32(*vramMB),
-		CPUThreads:   uint32(*cpuThreads),
-		UseCUDA:      *useCUDA,
-		DirectIO:     *directIO,
-		Flags:        flags,
+		ContextSize:     uint32(*ctxSize),
+		VRAMBudgetMB:    uint32(*vramMB),
+		CPUThreads:      uint32(*cpuThreads),
+		UseCUDA:         *useCUDA,
+		DirectIO:        *directIO,
+		DeferLoad:       deferLocalLoad,
+		Flags:           flags,
 	}, tok)
 	if err != nil {
 		log.Fatalf("Erreur init Passeur: %v", err)
