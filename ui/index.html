@@ -1962,7 +1962,7 @@
         const delBtn = isCustom ? `<button type="button" title="Supprimer" onclick="event.stopPropagation(); deleteCustomPreset('${p.id}')" style="background:rgba(248,113,113,0.12); color:#f87171; border:1px solid rgba(248,113,113,0.35); border-radius:4px; width:20px; height:20px; display:inline-flex; align-items:center; justify-content:center; font-size:13px; line-height:1; cursor:pointer; padding:0;">×</button>` : "";
         const subText = presetScope === "api"
           ? `API · Temp ${Number(p.sampling.temperature).toFixed(2)} · Max ${Math.max(16384, p.thinking.max_output_tokens)}`
-          : `K=${p.active_experts_top_k} · ${escapeHtml(p.thermal.power_profile)}`;
+          : `T=${Number(p.sampling.temperature).toFixed(2)} · ${p.thermal.max_cpu_threads}T · ${escapeHtml(p.thermal.power_profile)}`;
         const badgeText = p.id === activePreset ? "ACTIF" : (presetScope === "api" ? "API" : p.expert_vram_budget_mb + "M");
         btn.innerHTML = `<div><div class="title">${escapeHtml(p.name)}</div><div class="sub">${subText}</div></div><div style="display:flex;align-items:center;gap:6px;"><span class="preset-badge">${badgeText}</span>${delBtn}</div>`;
         btn.onclick = () => activatePreset(p.id);
@@ -2068,7 +2068,7 @@
           <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:2px;">Profil &amp; Thermique</div>
           <div class="hw-row"><span class="hw-k">Preset</span><span class="hw-v">${escapeHtml(p.name)} (${escapeHtml(p.id)})</span></div>
           <div class="hw-row"><span class="hw-k">Profil thermique</span><span class="hw-v">${escapeHtml(p.thermal.power_profile)}</span></div>
-          <div class="hw-row"><span class="hw-k">Experts actifs (K)</span><span class="hw-v">${p.active_experts_top_k}</span></div>
+          <div class="hw-row"><span class="hw-k">Experts MoE (Top-K)</span><span class="hw-v">${lastTuneTopK > 0 ? lastTuneTopK : "Défaut GGUF"}</span></div>
           <div class="hw-row"><span class="hw-k">Budget VRAM Experts</span><span class="hw-v">${p.expert_vram_budget_mb} MB</span></div>
         </div>
         <div class="hw-card">
