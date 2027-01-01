@@ -824,6 +824,15 @@
               <div id="ragStatusText" style="font-size:10.5px;color:var(--text-muted);font-family:var(--mono);margin-bottom:6px;">Non indexé</div>
               <button type="button" id="btnIndexRag" onclick="indexRAGWorkspace()" style="width:100%;background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;">Indexer le Workspace</button>
             </div>
+            <div class="hw-card" style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span class="hw-k">Coffre Fichiers (Vault)</span>
+                <button type="button" onclick="loadVaultFiles()" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;">↻</button>
+              </div>
+              <div id="vaultList" style="display:flex;flex-direction:column;gap:4px;font-size:11px;">
+                <div style="color:var(--text-muted);">Aucun fichier stocké.</div>
+              </div>
+            </div>
             <div class="panel-head" style="margin-bottom:0;">
               <span>Trace Agent (<span id="agentCount">0</span>)</span>
               <button class="copy-btn" onclick="exportSession()">Exporter JSON</button>
@@ -1767,6 +1776,7 @@
           flushRender(true);
           messages.push({ role: "assistant", content: fullReply });
           saveCurrentChat(true);
+          loadVaultFiles();
         }
         if (voiceEnabled && speakChatReplies && !aborted && speechBuf.trim()) {
           speakText(speechBuf);
@@ -3146,11 +3156,54 @@
       });
     }
 
+    async function loadVaultFiles() {
+      const box = document.getElementById("vaultList");
+      if (!box) return;
+      try {
+        const res = await fetch("/v1/vault");
+        const d = await res.json();
+        const files = d.files || [];
+        if (files.length === 0) {
+          box.innerHTML = `<div style="color:var(--text-muted);">Aucun fichier stocké.</div>`;
+          return;
+        }
+        box.innerHTML = "";
+        files.forEach(f => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:5px;padding:4px 6px;border-radius:5px;background:var(--bg-code);border:1px solid " + (f.pinned_full ? "var(--accent)" : "var(--border)") + ";";
+          const modeLabel = f.pinned_full ? "Complet" : "Résumé";
+          row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-family:var(--mono);font-size:10.5px;" title="${escapeHtml(f.summary)}">${escapeHtml(f.name)}</span>
+            <button type="button" onclick="toggleVaultPin('${escapeHtml(f.name).replace(/'/g, "\\'")}', ${!f.pinned_full})" style="background:var(--bg-card);color:${f.pinned_full ? "var(--accent)" : "var(--text-soft)"};border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:10px;cursor:pointer;">${modeLabel}</button>
+            <button type="button" onclick="deleteVaultFile('${escapeHtml(f.name).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;">×</button>`;
+          box.appendChild(row);
+        });
+      } catch {}
+    }
+
+    async function toggleVaultPin(name, full) {
+      await fetch("/v1/vault/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, full })
+      });
+      await loadVaultFiles();
+    }
+
+    async function deleteVaultFile(name) {
+      await fetch("/v1/vault/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      await loadVaultFiles();
+    }
+
     loadSavedChats();
     loadProviders();
     loadLocalModels();
     loadAgentDir();
     loadRAGStatus();
+    loadVaultFiles();
     connectTelemetry();
     refreshLogs();
     syncWidgetBtn();

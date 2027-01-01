@@ -47,6 +47,7 @@ type Server struct {
 	news        *companion.NewsFetcher
 	ragIdx      *balance.SillageRAGIndex
 	ragEnabled  bool
+	vault       *balance.VaultStore
 	widget      *widgetProc
 	listenAddr  string
 	startedAt   time.Time
@@ -92,9 +93,10 @@ func New(
 		telemetry: tel,
 		companion: companion.NewTracker(),
 		news:      nf,
-		ragIdx:    ragIdx,
+		ragIdx:     ragIdx,
 		ragEnabled: ragEnabled,
-		widget:    newWidgetProc(),
+		vault:      balance.NewVaultStore(filepath.Join(".anubis_data", "vault")),
+		widget:     newWidgetProc(),
 		startedAt: time.Now(),
 		flags:     flags,
 		modelName: modelName,
@@ -172,6 +174,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/rag/status", s.handleRAGStatus)
 	s.mux.HandleFunc("POST /v1/rag/index", s.handleRAGIndex)
 	s.mux.HandleFunc("POST /v1/rag/toggle", s.handleRAGToggle)
+	s.mux.HandleFunc("GET /v1/vault", s.handleVaultList)
+	s.mux.HandleFunc("POST /v1/vault/pin", s.handleVaultPin)
+	s.mux.HandleFunc("POST /v1/vault/delete", s.handleVaultDelete)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -307,6 +312,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			req.Messages[len(req.Messages)-1].Content += injected
 		}
 	}
+	// Injection du Coffre de fichiers persistant (Vault : résumé par défaut, complet sur "lis mieux" ou épinglage)
+	if s.vault != nil {
+		if vCtx := s.vault.BuildContext(lastUserMsg); vCtx != "" {
+			extraSys += vCtx
+		}
+	}
 	// Injection RAG Codebase Sillage si index actif
 	if s.ragEnabled && s.ragIdx != nil && lastUserMsg != "" {
 		if hits := s.ragIdx.Search(lastUserMsg, 4); len(hits) > 0 {
@@ -344,6 +355,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				}
 			case "file":
 				if att.ExtractedText != "" {
+					if s.vault != nil {
+						_, _ = s.vault.SaveFile(att.Name, att.ExtractedText)
+					}
 					attCtx.WriteString(fmt.Sprintf("\n[Fichier joint %s]\n%s\n", att.Name, att.ExtractedText))
 				} else if att.Name != "" {
 					attCtx.WriteString(fmt.Sprintf("\n[Fichier joint: %s (%s, %d octets)]\n", att.Name, att.Mime, att.Size))
@@ -2698,6 +2712,42 @@ func (s *Server) handleRAGToggle(w http.ResponseWriter, r *http.Request) {
 	s.ragEnabled = body.Enabled
 	chunks, root := s.ragIdx.Stats()
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.ragEnabled, "chunks": chunks, "root": root})
+}
+
+func (s *Server) handleVaultList(w http.ResponseWriter, _ *http.Request) {
+	if s.vault == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"files": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": s.vault.List()})
+}
+
+func (s *Server) handleVaultPin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+		Full bool   `json:"full"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name requis"})
+		return
+	}
+	if err := s.vault.SetPinnedFull(body.Name, body.Full); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "files": s.vault.List()})
+}
+
+func (s *Server) handleVaultDelete(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name requis"})
+		return
+	}
+	s.vault.Delete(body.Name)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "files": s.vault.List()})
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.
