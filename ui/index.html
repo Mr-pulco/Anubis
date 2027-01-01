@@ -854,6 +854,19 @@
                 <div style="color:var(--text-muted);">Aucun fichier stocké.</div>
               </div>
             </div>
+            <div class="hw-card" style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span class="hw-k">Mémoire Apprise (Long-Terme)</span>
+                <button type="button" onclick="loadMemoryList()" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;">↻</button>
+              </div>
+              <div style="display:flex;gap:4px;margin-bottom:6px;">
+                <input id="memAddInput" type="text" placeholder="Apprendre une règle/fait..." style="flex:1;min-width:0;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:11px;" />
+                <button type="button" onclick="addManualMemory()" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;padding:4px 8px;font-size:10px;cursor:pointer;">+</button>
+              </div>
+              <div id="memoryList" style="display:flex;flex-direction:column;gap:4px;font-size:11px;max-height:160px;overflow-y:auto;">
+                <div style="color:var(--text-muted);">Aucun souvenir enregistré.</div>
+              </div>
+            </div>
             <div class="panel-head" style="margin-bottom:0;">
               <span>Trace Agent (<span id="agentCount">0</span>)</span>
               <button class="copy-btn" onclick="exportSession()">Exporter JSON</button>
@@ -1585,7 +1598,10 @@
       const wrap = document.createElement("div");
       wrap.className = "msg " + role;
       wrap.dataset.raw = content;
-      wrap.innerHTML = `<div class="msg-meta"><span>${role === "user" ? "Vous" : "Anubis"}</span><span class="m-stat"></span><button class="copy-btn" onclick="copyMessage(this)">Copier</button></div><div class="msg-bubble"></div>`;
+      const voteBtns = role === "assistant"
+        ? `<button type="button" class="copy-btn vote-up" onclick="voteMessage(this,'up')" title="Bonne réponse (enregistrer en mémoire)">👍</button><button type="button" class="copy-btn vote-down" onclick="voteMessage(this,'down')" title="Mauvaise réponse (éviter à l'avenir)">👎</button>`
+        : "";
+      wrap.innerHTML = `<div class="msg-meta"><span>${role === "user" ? "Vous" : "Anubis"}</span><span class="m-stat"></span><button class="copy-btn" onclick="copyMessage(this)">Copier</button>${voteBtns}</div><div class="msg-bubble"></div>`;
       const bubble = wrap.querySelector(".msg-bubble");
       if (Array.isArray(attachments) && attachments.length > 0) {
         const mediaBox = document.createElement("div");
@@ -1881,6 +1897,7 @@
           messages.push({ role: "assistant", content: fullReply });
           saveCurrentChat(true);
           loadVaultFiles();
+          loadMemoryList();
         }
         if (voiceEnabled && speakChatReplies && !aborted && speechBuf.trim()) {
           speakText(speechBuf);
@@ -3439,6 +3456,83 @@
       await loadVaultFiles();
     }
 
+    async function voteMessage(btn, vote) {
+      const wrap = btn.closest(".msg");
+      if (!wrap) return;
+      const reply = wrap.dataset.raw || "";
+      if (!reply) return;
+      let prompt = "";
+      let prev = wrap.previousElementSibling;
+      while (prev) {
+        if (prev.classList.contains("user")) {
+          prompt = prev.dataset.raw || "";
+          break;
+        }
+        prev = prev.previousElementSibling;
+      }
+      let note = "";
+      if (vote === "down") {
+        note = window.prompt("Préciser ce qu'il fallait faire (optionnel) :", "") || "";
+      }
+      const meta = wrap.querySelector(".msg-meta");
+      meta?.querySelectorAll(".vote-up,.vote-down").forEach(b => {
+        b.style.borderColor = "";
+        b.style.color = "";
+      });
+      btn.style.borderColor = vote === "up" ? "var(--ok)" : "var(--danger)";
+      btn.style.color = vote === "up" ? "var(--ok)" : "var(--danger)";
+      await fetch("/v1/memory/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, reply, vote, note })
+      });
+      await loadMemoryList();
+    }
+
+    async function loadMemoryList() {
+      const box = document.getElementById("memoryList");
+      if (!box) return;
+      try {
+        const res = await fetch("/v1/memory");
+        const d = await res.json();
+        const items = d.items || [];
+        if (items.length === 0) {
+          box.innerHTML = `<div style="color:var(--text-muted);">Aucun souvenir enregistré.</div>`;
+          return;
+        }
+        box.innerHTML = "";
+        items.forEach(it => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;align-items:flex-start;justify-content:space-between;gap:5px;padding:4px 6px;border-radius:5px;background:var(--bg-code);border:1px solid var(--border);";
+          const col = it.kind === "avoid" ? "#f87171" : (it.kind === "good" ? "#4ade80" : "var(--accent)");
+          row.innerHTML = `<span style="flex:1;line-height:1.35;word-break:break-word;"><strong style="color:${col};font-family:var(--mono);font-size:9.5px;">[${escapeHtml(it.kind)}]</strong> ${escapeHtml(it.text)}</span><button type="button" onclick="deleteMemoryItem('${it.id}')" style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;">×</button>`;
+          box.appendChild(row);
+        });
+      } catch {}
+    }
+
+    async function addManualMemory() {
+      const inp = document.getElementById("memAddInput");
+      const text = inp?.value.trim();
+      if (!text) return;
+      await fetch("/v1/memory/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "rule", text })
+      });
+      inp.value = "";
+      await loadMemoryList();
+    }
+
+    async function deleteMemoryItem(id) {
+      await fetch("/v1/memory/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+      await loadMemoryList();
+    }
+
     loadSavedChats();
     loadProviders();
     loadLocalModels();
@@ -3446,6 +3540,7 @@
     loadAgentDir();
     loadRAGStatus();
     loadVaultFiles();
+    loadMemoryList();
     connectTelemetry();
     refreshLogs();
     syncWidgetBtn();

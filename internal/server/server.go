@@ -48,6 +48,7 @@ type Server struct {
 	ragIdx      *balance.SillageRAGIndex
 	ragEnabled  bool
 	vault       *balance.VaultStore
+	memory      *balance.MemoryStore
 	widget      *widgetProc
 	listenAddr  string
 	startedAt   time.Time
@@ -96,6 +97,7 @@ func New(
 		ragIdx:     ragIdx,
 		ragEnabled: ragEnabled,
 		vault:      balance.NewVaultStore(filepath.Join(".anubis_data", "vault")),
+		memory:     balance.NewMemoryStore(".anubis_data"),
 		widget:     newWidgetProc(),
 		startedAt: time.Now(),
 		flags:     flags,
@@ -179,6 +181,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/vault", s.handleVaultList)
 	s.mux.HandleFunc("POST /v1/vault/pin", s.handleVaultPin)
 	s.mux.HandleFunc("POST /v1/vault/delete", s.handleVaultDelete)
+	s.mux.HandleFunc("GET /v1/memory", s.handleMemoryList)
+	s.mux.HandleFunc("POST /v1/memory/add", s.handleMemoryAdd)
+	s.mux.HandleFunc("POST /v1/memory/delete", s.handleMemoryDelete)
+	s.mux.HandleFunc("POST /v1/memory/feedback", s.handleMemoryFeedback)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -312,6 +318,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if s.agentRunner != nil && strings.Contains(lastUserMsg, "@") {
 		if injected := resolveAtMentions(s.agentRunner.WorkDir(), lastUserMsg); injected != "" {
 			req.Messages[len(req.Messages)-1].Content += injected
+		}
+	}
+	// Auto-apprentissage & injection de la Mémoire Long-Terme
+	if s.memory != nil {
+		if learned, ok := s.memory.LearnFromMessage(lastUserMsg); ok {
+			log.Printf("[Memory][AUTO] Nouveau souvenir appris (%s): %s", learned.Kind, learned.Text)
+		}
+		if memCtx := s.memory.BuildContext(lastUserMsg, 5); memCtx != "" {
+			extraSys += memCtx
 		}
 	}
 	// Injection du Coffre de fichiers persistant (Vault : résumé par défaut, complet sur "lis mieux" ou épinglage)
@@ -2790,6 +2805,63 @@ func (s *Server) handleVaultDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.vault.Delete(body.Name)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "files": s.vault.List()})
+}
+
+func (s *Server) handleMemoryList(w http.ResponseWriter, _ *http.Request) {
+	if s.memory == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.memory.List()})
+}
+
+func (s *Server) handleMemoryAdd(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	it, err := s.memory.Add(body.Kind, body.Text)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": it, "items": s.memory.List()})
+}
+
+func (s *Server) handleMemoryDelete(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id requis"})
+		return
+	}
+	s.memory.Delete(body.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": s.memory.List()})
+}
+
+func (s *Server) handleMemoryFeedback(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Prompt string `json:"prompt"`
+		Reply  string `json:"reply"`
+		Vote   string `json:"vote"`
+		Note   string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.Vote != "up" && body.Vote != "down") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vote 'up' ou 'down' requis"})
+		return
+	}
+	it, err := s.memory.RecordFeedback(body.Prompt, body.Reply, body.Vote, body.Note)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Memory][Feedback %s] %s", body.Vote, it.Text)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": it})
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.
