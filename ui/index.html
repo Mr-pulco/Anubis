@@ -725,6 +725,8 @@
             <div class="hw-card">
               <div class="hw-row"><span class="hw-k">VRAM GPU</span><span class="hw-v" id="hw_vram">—</span></div>
               <div class="meter"><div id="hw_vram_bar" class="meter-fill"></div></div>
+              <div class="hw-row" style="margin-top:6px;"><span class="hw-k">RAM Système</span><span class="hw-v" id="hw_ram">—</span></div>
+              <div class="meter"><div id="hw_ram_bar" class="meter-fill"></div></div>
             </div>
             <div class="hw-card">
               <div class="hw-row"><span class="hw-k">Température GPU</span><span class="hw-v" id="hw_gpu_temp">—</span></div>
@@ -2077,6 +2079,16 @@
         document.getElementById("hw_vram").textContent = `${vramUsed.toFixed(0)} / ${vramTot.toFixed(0)} MB`;
         const vramPct = vramTot > 0 ? Math.min(100, (vramUsed / vramTot) * 100) : 0;
         document.getElementById("hw_vram_bar").style.width = `${vramPct.toFixed(1)}%`;
+
+        const ramUsed = s.ram_used_mb || 0;
+        const ramTot = s.ram_total_mb || 0;
+        const ramEl = document.getElementById("hw_ram");
+        const ramBar = document.getElementById("hw_ram_bar");
+        if (ramEl && ramTot > 0) {
+          ramEl.textContent = `${(ramUsed / 1024).toFixed(1)} / ${(ramTot / 1024).toFixed(1)} Go`;
+          const ramPct = Math.min(100, (ramUsed / ramTot) * 100);
+          if (ramBar) ramBar.style.width = `${ramPct.toFixed(1)}%`;
+        }
 
         const gEl = document.getElementById("m_temp_gpu");
         const g = s.gpu_temp_c || 0;

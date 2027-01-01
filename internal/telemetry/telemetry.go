@@ -85,6 +85,7 @@ func (c *Collector) Snapshot() engine.TelemetrySnapshot {
 func (c *Collector) StartThermalLoop(ctx context.Context) {
 	updateOnce := func(probeCPU bool) {
 		gpuTemp, vramUsed, vramTotal := probeNvidiaGPU()
+		ramUsed, ramTotal := probeSystemRAMMB()
 		var cpuTemp float64
 		if probeCPU {
 			cpuTemp = probeCPUTempC()
@@ -99,6 +100,10 @@ func (c *Collector) StartThermalLoop(ctx context.Context) {
 			if vramTotal > 0 {
 				s.VRAMUsedMB = vramUsed
 				s.VRAMTotalMB = vramTotal
+			}
+			if ramTotal > 0 {
+				s.RAMUsedMB = ramUsed
+				s.RAMTotalMB = ramTotal
 			}
 		})
 		c.mu.RLock()
