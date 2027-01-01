@@ -126,12 +126,13 @@
       font-family: var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden;
     }
 
-    .shell { display: grid; grid-template-rows: 52px 1fr; height: 100vh; }
+    .shell { display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden; }
 
     /* === TOPBAR === */
     .topbar {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      padding: 0 18px; background: var(--bg-elev); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px 14px;
+      min-height: 52px; padding: 6px 16px; background: var(--bg-elev); border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
     }
     .brand { display: flex; align-items: center; gap: 10px; }
     .brand-dot {
@@ -288,10 +289,38 @@
     .log-filter:focus { border-color: var(--accent); }
 
     /* === MAIN BODY === */
-    .main { display: flex; height: 100%; min-height: 0; overflow: hidden; }
+    .main { display: flex; height: 100%; min-height: 0; overflow: hidden; position: relative; }
     .main.no-settings .settings-pane { display: none; }
     .main.no-inspector .inspector { display: none; }
-    @media (max-width: 1120px) { .settings-pane, .inspector { display: none; } }
+    @media (max-width: 1340px) {
+      #spark { display: none; }
+      .telemetry { gap: 10px; font-size: 11.5px; }
+      .brand-preset { min-width: 72px; }
+      .settings-pane { width: 235px !important; }
+      .inspector { width: 300px !important; }
+    }
+    @media (max-width: 1120px) {
+      .main:not(.no-settings) .settings-pane {
+        position: fixed; left: 0; top: 52px; bottom: 0; z-index: 60;
+        width: min(280px, 86vw) !important; box-shadow: var(--shadow);
+      }
+      .main:not(.no-inspector) .inspector {
+        position: fixed; right: 0; top: 52px; bottom: 0; z-index: 60;
+        width: min(350px, 90vw) !important; box-shadow: var(--shadow);
+      }
+    }
+    @media (max-width: 960px) {
+      .telemetry .stat:not(.primary) { display: none; }
+      .brand-preset { display: none; }
+    }
+    @media (max-width: 680px) {
+      .topbar { padding: 6px 10px; gap: 6px 8px; }
+      .theme-switcher { display: none; }
+      .chat-feed { padding: 14px 12px; }
+      .composer-wrap { padding: 8px 10px 12px !important; }
+      .composer-bar { flex-wrap: wrap; gap: 8px; }
+      .composer-right { width: 100%; justify-content: flex-end; }
+    }
 
     /* === CHAT === */
     .chat-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -932,14 +961,29 @@
     });
     applyTheme(localStorage.getItem("anubis_theme") || "cool-grey");
 
+    function syncDrawerButtons() {
+      const grid = document.getElementById("mainGrid");
+      document.getElementById("btnSettings").classList.toggle("active", !grid.classList.contains("no-settings"));
+      document.getElementById("btnInspector").classList.toggle("active", !grid.classList.contains("no-inspector"));
+    }
+
     function toggleSettings() {
-      const hidden = document.getElementById("mainGrid").classList.toggle("no-settings");
-      document.getElementById("btnSettings").classList.toggle("active", !hidden);
+      const grid = document.getElementById("mainGrid");
+      const hidden = grid.classList.toggle("no-settings");
+      if (!hidden && window.innerWidth <= 1120) grid.classList.add("no-inspector");
+      syncDrawerButtons();
     }
 
     function toggleInspector() {
-      const hidden = document.getElementById("mainGrid").classList.toggle("no-inspector");
-      document.getElementById("btnInspector").classList.toggle("active", !hidden);
+      const grid = document.getElementById("mainGrid");
+      const hidden = grid.classList.toggle("no-inspector");
+      if (!hidden && window.innerWidth <= 1120) grid.classList.add("no-settings");
+      syncDrawerButtons();
+    }
+
+    if (window.innerWidth <= 1120) {
+      document.getElementById("mainGrid").classList.add("no-settings", "no-inspector");
+      syncDrawerButtons();
     }
 
     let mascotManualState = "idle";
