@@ -572,7 +572,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			lastRes = res
 
 			// Auto-compaction + continuation transparente si la limite de tokens est atteinte sans EOS
-			if (!req.AgentMode || s.agentRunner == nil) && effMaxTok > 0 && res.OutputTokens >= effMaxTok && autoContLeft > 0 {
+			hasUnclosedFence := strings.Count(res.Text, "```")%2 == 1
+			if (!req.AgentMode || s.agentRunner == nil) && autoContLeft > 0 && ((effMaxTok > 0 && res.OutputTokens >= effMaxTok) || hasUnclosedFence) {
 				autoContLeft--
 				maxSteps++
 				curMsgs = append(curMsgs,

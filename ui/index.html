@@ -1638,11 +1638,14 @@
       return { wrap, bubble, stat: wrap.querySelector(".m-stat") };
     }
 
+    let lastWasAborted = false;
     function setGenerating(active) {
       document.getElementById("sendBtn").disabled = active;
       document.getElementById("stopBtn").classList.toggle("visible", active);
       const cont = document.getElementById("continueBtn");
-      if (cont) cont.style.display = !active && messages.some(m => m.role === "assistant") ? "inline-flex" : "none";
+      const lastBot = [...messages].reverse().find(m => m.role === "assistant");
+      const needsCont = lastBot && (getOpenCodeFenceLang(lastBot.content) !== null || lastWasAborted);
+      if (cont) cont.style.display = (!active && needsCont) ? "inline-flex" : "none";
       document.getElementById("sseDot").className = "brand-dot " + (active ? "busy" : "ok");
     }
 
@@ -1714,6 +1717,7 @@
       bot.stat.textContent = `En attente · ${activeEngLabel}`;
 
       abortCtrl = new AbortController();
+      lastWasAborted = false;
       setGenerating(true);
 
       const t0 = performance.now();
@@ -1863,6 +1867,7 @@
       } catch (e) {
         if (e.name === "AbortError") {
           aborted = true;
+          lastWasAborted = true;
           bot.stat.textContent += " · stoppé";
           document.getElementById("liveNote").innerHTML = `Stoppé (<b>${tokenCount}</b> toks)`;
           setMascotState("stopped", "STOP");
