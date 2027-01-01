@@ -373,6 +373,18 @@ static void anubis_quiet_llama_log(int level, const char* text, void* user_data)
 }
 
 static int32_t g_llama_load_mode = 0; /* 0 = NONE (RAM), 4 = DIRECT_IO (FILE_FLAG_NO_BUFFERING) */
+static int32_t g_llama_expert_top_k = 6; /* 0 = défaut GGUF (8), sinon override expert_used_count */
+static int32_t g_llama_vram_exp_layers = 1; /* Nombre de couches d'experts MoE gardées en VRAM CUDA0 */
+static char    g_llama_cmoe_pat[64];
+
+ANUBIS_API void anubis_llama_set_moe_tune(int32_t top_k, int32_t vram_exp_layers) {
+    if (top_k < 0) top_k = 0;
+    if (top_k > 16) top_k = 16;
+    if (vram_exp_layers < 0) vram_exp_layers = 0;
+    if (vram_exp_layers > 9) vram_exp_layers = 9;
+    g_llama_expert_top_k = top_k;
+    g_llama_vram_exp_layers = vram_exp_layers;
+}
 
 ANUBIS_API void anubis_llama_set_load_mode(int32_t load_mode) {
     g_llama_load_mode = load_mode;
@@ -468,11 +480,15 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     mparams.use_extra_bufts = true;
     mparams.load_mtp = true;
 
-    memset(g_llama.kv_overrides, 0, sizeof(g_llama.kv_overrides));
-    g_llama.kv_overrides[0].tag = 0; /* LLAMA_KV_OVERRIDE_TYPE_INT */
-    snprintf(g_llama.kv_overrides[0].key, sizeof(g_llama.kv_overrides[0].key), "qwen4exp.expert_used_count");
-    g_llama.kv_overrides[0].val_i64 = 6;
-    mparams.kv_overrides = g_llama.kv_overrides;
+    if (g_llama_expert_top_k > 0) {
+        memset(g_llama.kv_overrides, 0, sizeof(g_llama.kv_overrides));
+        g_llama.kv_overrides[0].tag = 0; /* LLAMA_KV_OVERRIDE_TYPE_INT */
+        snprintf(g_llama.kv_overrides[0].key, sizeof(g_llama.kv_overrides[0].key), "qwen4exp.expert_used_count");
+        g_llama.kv_overrides[0].val_i64 = (int64_t)g_llama_expert_top_k;
+        mparams.kv_overrides = g_llama.kv_overrides;
+    } else {
+        mparams.kv_overrides = NULL;
+    }
 
     void* cpu_buft = NULL;
     HMODULE hBase = GetModuleHandleA("ggml-base.dll");
@@ -483,11 +499,16 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     }
 
     if (n_gpu_layers < 0 && cpu_buft != NULL) {
-        /* Optimal RTX 3050 4 Go : blk.0 experts en VRAM CUDA0 (~450 Mo), blk.1..40 sur CPU */
-        g_llama.cmoe_overrides[0].pattern = "blk\\.([1-9]|[1-9][0-9])\\.ffn_(up|down|gate)_exps\\.";
+        if (g_llama_vram_exp_layers <= 0) {
+            snprintf(g_llama_cmoe_pat, sizeof(g_llama_cmoe_pat), "\\.ffn_.*_exps\\.");
+        } else {
+            snprintf(g_llama_cmoe_pat, sizeof(g_llama_cmoe_pat),
+                     "blk\\.([%d-9]|[1-9][0-9])\\.ffn_.*_exps\\.", g_llama_vram_exp_layers);
+        }
+        g_llama.cmoe_overrides[0].pattern = g_llama_cmoe_pat;
         g_llama.cmoe_overrides[0].buft    = cpu_buft;
-        g_llama.cmoe_overrides[1].pattern = "blk\\.([1-9]|[1-9][0-9])\\.ffn_.*_exps\\.";
-        g_llama.cmoe_overrides[1].buft    = cpu_buft;
+        g_llama.cmoe_overrides[1].pattern = NULL;
+        g_llama.cmoe_overrides[1].buft    = NULL;
         g_llama.cmoe_overrides[2].pattern = NULL;
         g_llama.cmoe_overrides[2].buft    = NULL;
         mparams.tensor_buft_overrides = g_llama.cmoe_overrides;

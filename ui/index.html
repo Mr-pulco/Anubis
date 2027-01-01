@@ -736,6 +736,24 @@
                 <div class="slider-head"><label for="cfgCtx">Contexte Max</label><span id="valCtx" class="slider-val">16384</span></div>
                 <input id="cfgCtx" type="range" step="1024" min="1024" max="32768" oninput="updateSliderLabel('cfgCtx','valCtx',0)" />
               </div>
+              <div class="field local-only-param">
+                <div class="slider-head"><label for="cfgMoETopK">Experts MoE (Top-K)</label></div>
+                <select id="cfgMoETopK" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-size:11.5px;">
+                  <option value="6">K=6 (Optimal ~35 tok/s)</option>
+                  <option value="0">K=8 (Défaut GGUF)</option>
+                  <option value="5">K=5 (Ultra-rapide)</option>
+                  <option value="4">K=4 (Max débit)</option>
+                </select>
+              </div>
+              <div class="field local-only-param">
+                <div class="slider-head"><label for="cfgVRAMExpLayers">Couches Experts VRAM</label></div>
+                <select id="cfgVRAMExpLayers" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 7px; font-size:11.5px;">
+                  <option value="1">1 couche (blk.0 · Optimal 4 Go)</option>
+                  <option value="0">0 couche (Tout CPU)</option>
+                  <option value="2">2 couches (blk.0..1)</option>
+                  <option value="3">3 couches (blk.0..2)</option>
+                </select>
+              </div>
             </div>
           </div>
           <div class="settings-foot">
@@ -2051,6 +2069,20 @@
       URL.revokeObjectURL(a.href);
     }
 
+    let lastTuneTopK = 6, lastTuneVramLayers = 1;
+    async function loadLocalTune() {
+      try {
+        const res = await fetch("/v1/models/local/tune");
+        const d = await res.json();
+        lastTuneTopK = d.top_k ?? 6;
+        lastTuneVramLayers = d.vram_exp_layers ?? 1;
+        const kEl = document.getElementById("cfgMoETopK");
+        const vEl = document.getElementById("cfgVRAMExpLayers");
+        if (kEl) kEl.value = String(lastTuneTopK);
+        if (vEl) vEl.value = String(lastTuneVramLayers);
+      } catch {}
+    }
+
     async function saveSettings() {
       const payload = {
         system_prompt: document.getElementById("cfgSysPrompt").value,
@@ -2066,7 +2098,27 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
+
       const note = document.getElementById("saveNote");
+      if (presetScope === "local") {
+        const newK = parseInt(document.getElementById("cfgMoETopK")?.value ?? "6", 10);
+        const newV = parseInt(document.getElementById("cfgVRAMExpLayers")?.value ?? "1", 10);
+        if (newK !== lastTuneTopK || newV !== lastTuneVramLayers) {
+          note.textContent = "Rechargement GGUF...";
+          setEngineLoading(true, `Rechargement K=${newK || 8}…`);
+          try {
+            await fetch("/v1/models/local/tune", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ top_k: newK, vram_exp_layers: newV, reload: true })
+            });
+            lastTuneTopK = newK;
+            lastTuneVramLayers = newV;
+          } finally {
+            setEngineLoading(false);
+          }
+        }
+      }
       note.textContent = "Appliqué";
       setTimeout(() => note.textContent = "", 1500);
       await loadPresets();
@@ -3201,6 +3253,7 @@
     loadSavedChats();
     loadProviders();
     loadLocalModels();
+    loadLocalTune();
     loadAgentDir();
     loadRAGStatus();
     loadVaultFiles();

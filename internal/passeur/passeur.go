@@ -35,6 +35,8 @@ type Config struct {
 	UseCUDA            bool
 	DirectIO           bool
 	DeferLoad          bool
+	ExpertTopK         int32
+	VRAMExpLayers      int32
 	Flags              engine.FeatureFlags
 }
 
@@ -93,6 +95,12 @@ type Passeur struct {
 func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 	if cfg.NumLayers == 0 {
 		cfg.NumLayers = 40
+	}
+	if cfg.ExpertTopK == 0 {
+		cfg.ExpertTopK = 6
+	}
+	if cfg.VRAMExpLayers == 0 {
+		cfg.VRAMExpLayers = 1
 	}
 	if cfg.NumExpertsPerLayer == 0 {
 		cfg.NumExpertsPerLayer = 8
@@ -156,6 +164,7 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 			DoubleBufferMB:     16,
 		}); initErr == nil {
 			p.bridge = bridge
+			bridge.SetMoETune(cfg.ExpertTopK, cfg.VRAMExpLayers)
 			if cfg.ModelPath != "" && p.sidecar == nil && cfg.DeferLoad {
 				log.Printf("[Passeur] Chargement GGUF différé (API Cloud active au démarrage) : %s", filepath.Base(cfg.ModelPath))
 			} else if cfg.ModelPath != "" && p.sidecar == nil {
@@ -949,6 +958,29 @@ func (p *Passeur) EnsureModelLoaded() error {
 		return nil
 	}
 	return p.SwitchModel(mp)
+}
+
+// SetMoETune met à jour Top-K et le nombre de couches d'experts en VRAM, et recharge optionnellement le GGUF.
+func (p *Passeur) SetMoETune(topK, vramExpLayers int32, reload bool) error {
+	p.preheatMu.Lock()
+	p.cfg.ExpertTopK = topK
+	p.cfg.VRAMExpLayers = vramExpLayers
+	if p.bridge != nil {
+		p.bridge.SetMoETune(topK, vramExpLayers)
+	}
+	mp := p.cfg.ModelPath
+	p.preheatMu.Unlock()
+	if reload && mp != "" && p.UsingLlamaBackend() {
+		return p.SwitchModel(mp)
+	}
+	return nil
+}
+
+// GetMoETune retourne les valeurs actuelles (topK, vramExpLayers).
+func (p *Passeur) GetMoETune() (int32, int32) {
+	p.preheatMu.Lock()
+	defer p.preheatMu.Unlock()
+	return p.cfg.ExpertTopK, p.cfg.VRAMExpLayers
 }
 
 // UnloadModel libère le modèle GGUF de la RAM et de la VRAM tout en conservant ModelPath pour un rechargement ultérieur.

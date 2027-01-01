@@ -168,6 +168,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/providers/models", s.handleListProviderModels)
 	s.mux.HandleFunc("GET /v1/models/local", s.handleListLocalModels)
 	s.mux.HandleFunc("POST /v1/models/local/switch", s.handleSwitchLocalModel)
+	s.mux.HandleFunc("GET /v1/models/local/tune", s.handleGetLocalTune)
+	s.mux.HandleFunc("POST /v1/models/local/tune", s.handleSetLocalTune)
 	s.mux.HandleFunc("GET /v1/hardware/autocalibrate", s.handleAutoCalibrate)
 	s.mux.HandleFunc("POST /v1/hardware/autocalibrate/apply", s.handleApplyAutoCalibrate)
 	s.mux.HandleFunc("GET /v1/agent/files", s.handleAgentFiles)
@@ -2545,6 +2547,41 @@ func (s *Server) handleListProviderModels(w http.ResponseWriter, r *http.Request
 	}
 	sort.Strings(models)
 	writeJSON(w, http.StatusOK, map[string]any{"models": models, "count": len(models)})
+}
+
+func (s *Server) handleGetLocalTune(w http.ResponseWriter, _ *http.Request) {
+	if s.passeur == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"top_k": 6, "vram_exp_layers": 1})
+		return
+	}
+	k, v := s.passeur.GetMoETune()
+	writeJSON(w, http.StatusOK, map[string]any{"top_k": k, "vram_exp_layers": v})
+}
+
+func (s *Server) handleSetLocalTune(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TopK          int32 `json:"top_k"`
+		VRAMExpLayers int32 `json:"vram_exp_layers"`
+		Reload        bool  `json:"reload"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	if s.passeur == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Passeur indisponible"})
+		return
+	}
+	if err := s.passeur.SetMoETune(body.TopK, body.VRAMExpLayers, body.Reload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if body.Reload && s.flags.EnablePreheat && !s.flags.MVPMode {
+		p := s.presets.Active()
+		_, _, _ = s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
+	}
+	log.Printf("[Passeur][MoETune] top_k=%d vram_exp_layers=%d reload=%v", body.TopK, body.VRAMExpLayers, body.Reload)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "top_k": body.TopK, "vram_exp_layers": body.VRAMExpLayers})
 }
 
 func (s *Server) handleAutoCalibrate(w http.ResponseWriter, _ *http.Request) {

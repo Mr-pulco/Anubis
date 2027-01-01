@@ -69,6 +69,7 @@ type NativeBridge struct {
 	procShutdown     *syscall.LazyProc
 	procLoadModel    *syscall.LazyProc
 	procSetLoadMode  *syscall.LazyProc
+	procSetMoETune   *syscall.LazyProc
 	procUnloadModel  *syscall.LazyProc
 	procTokenize     *syscall.LazyProc
 	procTokenToPiece *syscall.LazyProc
@@ -131,6 +132,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procShutdown:     dll.NewProc("anubis_shutdown"),
 		procLoadModel:    dll.NewProc("anubis_load_model"),
 		procSetLoadMode:  dll.NewProc("anubis_llama_set_load_mode"),
+		procSetMoETune:   dll.NewProc("anubis_llama_set_moe_tune"),
 		procUnloadModel:  dll.NewProc("anubis_unload_model"),
 		procTokenize:     dll.NewProc("anubis_tokenize"),
 		procTokenToPiece: dll.NewProc("anubis_token_to_piece"),
@@ -197,6 +199,15 @@ func (b *NativeBridge) SetLoadMode(mode int32) {
 	}
 	if err := b.procSetLoadMode.Find(); err == nil {
 		_, _, _ = b.procSetLoadMode.Call(uintptr(mode))
+	}
+}
+
+func (b *NativeBridge) SetMoETune(topK, vramExpLayers int32) {
+	if b == nil || !b.loaded || b.procSetMoETune == nil {
+		return
+	}
+	if err := b.procSetMoETune.Find(); err == nil {
+		_, _, _ = b.procSetMoETune.Call(uintptr(uint32(topK)), uintptr(uint32(vramExpLayers)))
 	}
 }
 

@@ -50,6 +50,7 @@ func (b *NativeBridge) SillageRuntimeStats() (uint64, uint64, uint64, bool) {
 }
 
 func (b *NativeBridge) SetLoadMode(mode int32) {}
+func (b *NativeBridge) SetMoETune(topK, vramExpLayers int32) {}
 
 func (b *NativeBridge) LoadModel(modelPath, llamaDLLPath string, nGPULayers int32, nCtx, nThreads uint32) error {
 	return errors.New("non supporté")
