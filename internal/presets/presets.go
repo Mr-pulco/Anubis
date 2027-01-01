@@ -360,10 +360,15 @@ type PresetPatch struct {
 	SystemPrompt       *string  `json:"system_prompt,omitempty"`
 	Temperature        *float32 `json:"temperature,omitempty"`
 	TopP               *float32 `json:"top_p,omitempty"`
+	TopK               *int     `json:"top_k,omitempty"`
 	RepeatPenalty      *float32 `json:"repeat_penalty,omitempty"`
 	MaxOutputTokens    *int     `json:"max_output_tokens,omitempty"`
 	MaxCPUThreads      *int     `json:"max_cpu_threads,omitempty"`
 	MaxContextTokens   *int     `json:"max_context_tokens,omitempty"`
+	ExpertVRAMBudgetMB *uint32  `json:"expert_vram_budget_mb,omitempty"`
+	PowerProfile       *string  `json:"power_profile,omitempty"`
+	MaxGPUTempC        *float64 `json:"max_gpu_temp_c,omitempty"`
+	MaxCPUTempC        *float64 `json:"max_cpu_temp_c,omitempty"`
 }
 
 func (m *Manager) UpdateActive(patch PresetPatch) (engine.CalibrationPreset, error) {
@@ -394,6 +399,21 @@ func (m *Manager) UpdateActive(patch PresetPatch) (engine.CalibrationPreset, err
 	if patch.MaxContextTokens != nil && *patch.MaxContextTokens >= 1024 {
 		p.Compactor.MaxContextTokens = *patch.MaxContextTokens
 		p.MaxKVContextTokens = *patch.MaxContextTokens
+	}
+	if patch.TopK != nil && *patch.TopK > 0 {
+		p.Sampling.TopK = *patch.TopK
+	}
+	if patch.ExpertVRAMBudgetMB != nil && *patch.ExpertVRAMBudgetMB >= 256 {
+		p.ExpertVRAMBudgetMB = *patch.ExpertVRAMBudgetMB
+	}
+	if patch.PowerProfile != nil && *patch.PowerProfile != "" {
+		p.Thermal.PowerProfile = *patch.PowerProfile
+	}
+	if patch.MaxGPUTempC != nil && *patch.MaxGPUTempC >= 50 {
+		p.Thermal.MaxGPUTempC = int(*patch.MaxGPUTempC)
+	}
+	if patch.MaxCPUTempC != nil && *patch.MaxCPUTempC >= 50 {
+		p.Thermal.MaxCPUTempC = int(*patch.MaxCPUTempC)
 	}
 	m.presets[m.active] = p
 	if m.builtins[m.active] {

@@ -758,7 +758,10 @@
           </div>
           <div class="settings-foot">
             <span id="saveNote" class="save-note"></span>
-            <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-subtle" onclick="openAdvancedModal()">Avancé...</button>
+              <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
+            </div>
           </div>
         </div>
 
@@ -989,6 +992,84 @@
         <button type="button" onclick="closeApiModal()" style="background:var(--bg-card); color:var(--text-soft); border:1px solid var(--border); border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer;">Fermer</button>
         <button type="button" onclick="saveApiModal(false)" style="background:var(--bg-card); color:var(--text); border:1px solid var(--border-strong); border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer;">Enregistrer</button>
         <button type="button" onclick="saveApiModal(true)" style="background:var(--accent); color:var(--accent-fg); border:none; border-radius:6px; padding:6px 14px; font-size:12px; font-weight:600; cursor:pointer;">Enregistrer &amp; Activer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="advancedModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.78); backdrop-filter:blur(4px); z-index:9999; align-items:center; justify-content:center;" onclick="if(event.target===this)closeAdvancedModal()">
+    <div style="background:var(--bg-elev); border:1px solid var(--border-strong); border-radius:10px; width:min(680px, 95vw); max-height:90vh; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; box-shadow:var(--shadow);">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:13.5px;">Paramètres Avancés — <span id="advPresetLabel" style="color:var(--accent);">—</span></strong>
+        <button type="button" onclick="closeAdvancedModal()" style="background:none; border:none; color:var(--text-soft); font-size:16px; cursor:pointer;">×</button>
+      </div>
+
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); font-weight:600;">Sampling &amp; Génération</div>
+        <div class="field">
+          <label for="advSysPrompt">System Prompt</label>
+          <textarea id="advSysPrompt" rows="3" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:11.5px; resize:vertical;"></textarea>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
+          <div class="field"><label for="advTemp">Température</label><input id="advTemp" type="number" step="0.05" min="0" max="2" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advTopP">Top-P</label><input id="advTopP" type="number" step="0.02" min="0.05" max="1" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advTopK">Top-K (sampling)</label><input id="advTopK" type="number" step="1" min="1" max="200" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advRep">Repeat Penalty</label><input id="advRep" type="number" step="0.02" min="1" max="2" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advMaxTok">Max Tokens</label><input id="advMaxTok" type="number" step="256" min="128" max="65536" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advReasoning">Effort Raisonnement (API)</label>
+            <select id="advReasoning" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11.5px;">
+              <option value="auto">Auto</option><option value="minimal">Minimal</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); font-weight:600;">Matériel, MoE &amp; Thermique (Local GGUF)</span>
+          <button type="button" onclick="applyAutoCalibrate().then(()=>openAdvancedModal())" style="background:var(--bg-elev);color:var(--accent);border:1px solid var(--border-strong);border-radius:5px;padding:2px 8px;font-size:10.5px;cursor:pointer;">Auto-Calibrer</button>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
+          <div class="field"><label for="advThreads">Threads CPU</label><input id="advThreads" type="number" min="1" max="32" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advCtx">Contexte Max</label><input id="advCtx" type="number" step="1024" min="1024" max="65536" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advMoETopK">Experts MoE (Top-K)</label>
+            <select id="advMoETopK" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11.5px;">
+              <option value="6">K=6 (Optimal ~35 tok/s)</option><option value="0">K=8 (Défaut GGUF)</option><option value="5">K=5</option><option value="4">K=4</option>
+            </select>
+          </div>
+          <div class="field"><label for="advVRAMExp">Couches Experts VRAM</label>
+            <select id="advVRAMExp" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11.5px;">
+              <option value="1">1 (blk.0)</option><option value="0">0 (Tout CPU)</option><option value="2">2 (blk.0..1)</option><option value="3">3 (blk.0..2)</option><option value="4">4 (blk.0..3)</option>
+            </select>
+          </div>
+          <div class="field"><label for="advVRAMBudget">Budget VRAM Exp. (Mo)</label><input id="advVRAMBudget" type="number" step="64" min="256" max="24576" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advPower">Profil Thermique</label>
+            <select id="advPower" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11.5px;">
+              <option value="balanced">balanced</option><option value="turbo">turbo</option><option value="silent">silent</option>
+            </select>
+          </div>
+          <div class="field"><label for="advMaxGPU">Max GPU (°C)</label><input id="advMaxGPU" type="number" min="55" max="95" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field"><label for="advMaxCPU">Max CPU (°C)</label><input id="advMaxCPU" type="number" min="60" max="100" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+        </div>
+      </div>
+
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); font-weight:600;">Agent, RAG &amp; Workspace</div>
+        <div class="field">
+          <label for="advAgentDir">Workspace Agent (--agent-dir)</label>
+          <input id="advAgentDir" type="text" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-family:var(--mono);font-size:11px;" />
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:14px;">
+          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advRagOn" /> RAG Codebase Sillage</label>
+          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advAgentOn" /> Mode Agent</label>
+          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advThinkOn" /> Réflexion</label>
+          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advClarifyOn" /> Mode Clarification</label>
+        </div>
+      </div>
+
+      <div id="advNote" style="font-size:11px; color:var(--ok); min-height:14px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" onclick="closeAdvancedModal()" style="background:var(--bg-card); color:var(--text-soft); border:1px solid var(--border); border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer;">Fermer</button>
+        <button type="button" onclick="saveAdvancedModal()" style="background:var(--accent); color:var(--accent-fg); border:none; border-radius:6px; padding:6px 14px; font-size:12px; font-weight:600; cursor:pointer;">Enregistrer &amp; Appliquer</button>
       </div>
     </div>
   </div>
@@ -2081,6 +2162,109 @@
         if (kEl) kEl.value = String(lastTuneTopK);
         if (vEl) vEl.value = String(lastTuneVramLayers);
       } catch {}
+    }
+
+    function openAdvancedModal() {
+      const p = presetsCache.find(x => x.id === activePreset);
+      if (!p) return;
+      document.getElementById("advPresetLabel").textContent = `${p.name} (${presetScope.toUpperCase()})`;
+      document.getElementById("advSysPrompt").value = p.system_prompt || "";
+      document.getElementById("advTemp").value = p.sampling.temperature;
+      document.getElementById("advTopP").value = p.sampling.top_p;
+      document.getElementById("advTopK").value = p.sampling.top_k || 40;
+      document.getElementById("advRep").value = p.sampling.repeat_penalty;
+      document.getElementById("advMaxTok").value = p.thinking.max_output_tokens;
+      document.getElementById("advReasoning").value = localStorage.getItem("anubis_reasoning_effort") || "auto";
+      document.getElementById("advThreads").value = p.thermal.max_cpu_threads;
+      document.getElementById("advCtx").value = p.compactor.max_context_tokens;
+      document.getElementById("advMoETopK").value = String(lastTuneTopK);
+      document.getElementById("advVRAMExp").value = String(lastTuneVramLayers);
+      document.getElementById("advVRAMBudget").value = p.expert_vram_budget_mb;
+      document.getElementById("advPower").value = p.thermal.power_profile || "balanced";
+      document.getElementById("advMaxGPU").value = p.thermal.max_gpu_temp_c || 82;
+      document.getElementById("advMaxCPU").value = p.thermal.max_cpu_temp_c || 90;
+      document.getElementById("advAgentDir").value = document.getElementById("agentDirInput")?.value || "";
+      document.getElementById("advRagOn").checked = !!document.getElementById("chkRagEnabled")?.checked;
+      document.getElementById("advAgentOn").checked = !!document.getElementById("agentToggle")?.checked;
+      document.getElementById("advThinkOn").checked = !!document.getElementById("thinkToggle")?.checked;
+      document.getElementById("advClarifyOn").checked = !!document.getElementById("clarifyToggle")?.checked;
+      document.getElementById("advNote").textContent = "";
+      document.getElementById("advancedModal").style.display = "flex";
+    }
+
+    function closeAdvancedModal() {
+      const m = document.getElementById("advancedModal");
+      if (m) m.style.display = "none";
+    }
+
+    async function saveAdvancedModal() {
+      const note = document.getElementById("advNote");
+      const patch = {
+        system_prompt: document.getElementById("advSysPrompt").value,
+        temperature: parseFloat(document.getElementById("advTemp").value),
+        top_p: parseFloat(document.getElementById("advTopP").value),
+        top_k: parseInt(document.getElementById("advTopK").value, 10),
+        repeat_penalty: parseFloat(document.getElementById("advRep").value),
+        max_output_tokens: parseInt(document.getElementById("advMaxTok").value, 10),
+        max_cpu_threads: parseInt(document.getElementById("advThreads").value, 10),
+        max_context_tokens: parseInt(document.getElementById("advCtx").value, 10),
+        expert_vram_budget_mb: parseInt(document.getElementById("advVRAMBudget").value, 10),
+        power_profile: document.getElementById("advPower").value,
+        max_gpu_temp_c: parseFloat(document.getElementById("advMaxGPU").value),
+        max_cpu_temp_c: parseFloat(document.getElementById("advMaxCPU").value)
+      };
+      await fetch("/v1/presets/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+
+      const reVal = document.getElementById("advReasoning").value;
+      localStorage.setItem("anubis_reasoning_effort", reVal);
+      if (document.getElementById("cfgReasoningEffort")) document.getElementById("cfgReasoningEffort").value = reVal;
+
+      const dirVal = document.getElementById("advAgentDir").value.trim();
+      if (dirVal && dirVal !== document.getElementById("agentDirInput")?.value) {
+        await fetch("/v1/agent/dir", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dir: dirVal })
+        });
+        if (document.getElementById("agentDirInput")) document.getElementById("agentDirInput").value = dirVal;
+      }
+
+      const ragOn = document.getElementById("advRagOn").checked;
+      if (document.getElementById("chkRagEnabled")) document.getElementById("chkRagEnabled").checked = ragOn;
+      await toggleRAG(ragOn);
+      if (document.getElementById("agentToggle")) document.getElementById("agentToggle").checked = document.getElementById("advAgentOn").checked;
+      if (document.getElementById("thinkToggle")) document.getElementById("thinkToggle").checked = document.getElementById("advThinkOn").checked;
+      if (document.getElementById("clarifyToggle")) document.getElementById("clarifyToggle").checked = document.getElementById("advClarifyOn").checked;
+
+      if (presetScope === "local") {
+        const newK = parseInt(document.getElementById("advMoETopK").value, 10);
+        const newV = parseInt(document.getElementById("advVRAMExp").value, 10);
+        if (newK !== lastTuneTopK || newV !== lastTuneVramLayers) {
+          if (note) note.textContent = "Rechargement GGUF en cours...";
+          setEngineLoading(true, `Rechargement K=${newK || 8}…`);
+          try {
+            await fetch("/v1/models/local/tune", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ top_k: newK, vram_exp_layers: newV, reload: true })
+            });
+            lastTuneTopK = newK;
+            lastTuneVramLayers = newV;
+          } finally {
+            setEngineLoading(false);
+          }
+        }
+      }
+
+      await loadPresets();
+      await loadLocalTune();
+      refreshLogs();
+      if (note) note.textContent = "Tous les paramètres appliqués.";
+      setTimeout(() => closeAdvancedModal(), 450);
     }
 
     async function saveSettings() {

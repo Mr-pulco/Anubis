@@ -1021,6 +1021,10 @@ func (s *Server) handleUpdatePreset(w http.ResponseWriter, r *http.Request) {
 		if threads > 0 {
 			s.passeur.SetThreads(threads, 8)
 		}
+		if p.ExpertVRAMBudgetMB > 0 {
+			_ = s.passeur.SetVRAMBudget(p.ExpertVRAMBudgetMB)
+		}
+		s.telemetry.SetThermalLimits(p.Thermal.MaxGPUTempC, p.Thermal.MaxCPUTempC)
 	}
 	log.Printf("[Preset] Paramètres mis à jour sur '%s' (api=%v, threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d)",
 		p.ID, isAPI, p.Thermal.MaxCPUThreads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens)
