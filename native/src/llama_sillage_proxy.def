@@ -1,0 +1,54 @@
+LIBRARY llama.dll
+EXPORTS
+    llama_backend_init
+    llama_backend_free
+    llama_decode
+    llama_process
+    llama_sillage_get_stats
+
+    llama_model_default_params      = llama_unsloth.llama_model_default_params
+    llama_context_default_params    = llama_unsloth.llama_context_default_params
+    llama_model_load_from_file      = llama_unsloth.llama_model_load_from_file
+    llama_model_free                = llama_unsloth.llama_model_free
+    llama_init_from_model           = llama_unsloth.llama_init_from_model
+    llama_free                      = llama_unsloth.llama_free
+    llama_model_get_vocab           = llama_unsloth.llama_model_get_vocab
+    llama_vocab_n_tokens            = llama_unsloth.llama_vocab_n_tokens
+    llama_vocab_eos                 = llama_unsloth.llama_vocab_eos
+    llama_vocab_is_eog              = llama_unsloth.llama_vocab_is_eog
+    llama_model_n_embd              = llama_unsloth.llama_model_n_embd
+    llama_model_n_layer             = llama_unsloth.llama_model_n_layer
+    llama_model_n_embd_nextn        = llama_unsloth.llama_model_n_embd_nextn
+    llama_model_n_layer_nextn       = llama_unsloth.llama_model_n_layer_nextn
+    llama_model_n_embd_out          = llama_unsloth.llama_model_n_embd_out
+    llama_tokenize                  = llama_unsloth.llama_tokenize
+    llama_token_to_piece            = llama_unsloth.llama_token_to_piece
+    llama_batch_get_one             = llama_unsloth.llama_batch_get_one
+    llama_batch_init                = llama_unsloth.llama_batch_init
+    llama_batch_free                = llama_unsloth.llama_batch_free
+    llama_get_logits_ith            = llama_unsloth.llama_get_logits_ith
+    llama_state_get_size            = llama_unsloth.llama_state_get_size
+    llama_state_get_data            = llama_unsloth.llama_state_get_data
+    llama_state_set_data            = llama_unsloth.llama_state_set_data
+    llama_get_memory                = llama_unsloth.llama_get_memory
+    llama_memory_clear              = llama_unsloth.llama_memory_clear
+    llama_memory_seq_rm             = llama_unsloth.llama_memory_seq_rm
+    llama_set_n_threads             = llama_unsloth.llama_set_n_threads
+    llama_set_embeddings_nextn      = llama_unsloth.llama_set_embeddings_nextn
+    llama_get_embeddings_nextn_ith  = llama_unsloth.llama_get_embeddings_nextn_ith
+    llama_batch_ext_init            = llama_unsloth.llama_batch_ext_init
+    llama_batch_ext_free            = llama_unsloth.llama_batch_ext_free
+    llama_batch_ext_clear           = llama_unsloth.llama_batch_ext_clear
+    llama_batch_ext_add_token       = llama_unsloth.llama_batch_ext_add_token
+    llama_batch_ext_set_pos         = llama_unsloth.llama_batch_ext_set_pos
+    llama_batch_ext_set_embd_state  = llama_unsloth.llama_batch_ext_set_embd_state
+    llama_batch_ext_set_output_logits = llama_unsloth.llama_batch_ext_set_output_logits
+    llama_adapter_lora_init         = llama_unsloth.llama_adapter_lora_init
+    llama_adapter_lora_free         = llama_unsloth.llama_adapter_lora_free
+    llama_set_adapters_lora         = llama_unsloth.llama_set_adapters_lora
+    llama_sampler_init_grammar      = llama_unsloth.llama_sampler_init_grammar
+    llama_sampler_apply             = llama_unsloth.llama_sampler_apply
+    llama_sampler_accept            = llama_unsloth.llama_sampler_accept
+    llama_sampler_free              = llama_unsloth.llama_sampler_free
+    llama_set_adapter_cvec          = llama_unsloth.llama_set_adapter_cvec
+    llama_log_set                   = llama_unsloth.llama_log_set

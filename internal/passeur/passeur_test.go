@@ -114,3 +114,75 @@ func TestSillageBakeRoundtrip(t *testing.T) {
 		}
 	}
 }
+
+func TestIQuantsAndDequant(t *testing.T) {
+	types := []uint32{
+		GGMLTypeIQ2XXS, GGMLTypeIQ2XS, GGMLTypeIQ3XXS,
+		GGMLTypeIQ1S, GGMLTypeIQ4NL, GGMLTypeIQ3S,
+		GGMLTypeIQ2S, GGMLTypeIQ4XS, GGMLTypeIQ1M,
+	}
+	for _, tp := range types {
+		if !IsIQuant(tp) {
+			t.Fatalf("type %d devrait être reconnu comme I-Quant", tp)
+		}
+		bytes, ok := IQuantTensorBytes(tp, 256)
+		if !ok || bytes == 0 {
+			t.Fatalf("IQuantTensorBytes(%d) invalide: %d %v", tp, bytes, ok)
+		}
+	}
+
+	// Test IQ4_NL (d = 1.0 -> fp16 0x3C00)
+	blk := make([]byte, 18)
+	blk[0] = 0x00
+	blk[1] = 0x3C
+	blk[2] = 0x80 // low nibble 0 (-127), high nibble 8 (+1)
+	dst := make([]float32, 32)
+	DequantIQ4NL(blk, dst, 1)
+	if dst[0] != -127.0 || dst[16] != 1.0 {
+		t.Fatalf("DequantIQ4NL inattendu: dst[0]=%v dst[16]=%v", dst[0], dst[16])
+	}
+}
+
+func TestHotExpertCacheAndDirectIO(t *testing.T) {
+	c := NewHotExpertCache(2, 512*1024*1024)
+	if c.Touch(0, 1, 4096, 1024*1024*1024) {
+		t.Fatal("premier accès devrait être un miss")
+	}
+	if !c.Touch(0, 1, 4096, 1024*1024*1024) {
+		t.Fatal("deuxième accès devrait être un hit")
+	}
+	// Vérifie la protection anti-spill WDDM si VRAM libre < 512 Mo
+	if c.Touch(0, 2, 4096, 128*1024*1024) {
+		t.Fatal("allocation refusée attendue sous seuil VRAM")
+	}
+	_, _, _, res := c.Stats()
+	if res != 1 {
+		t.Fatalf("attendu 1 expert résident, obtenu %d", res)
+	}
+
+	// Test DirectNVMeReader sur un fichier aligné 4096o
+	dir := t.TempDir()
+	p := filepath.Join(dir, "nvme_test.bin")
+	payload := make([]byte, 8192)
+	for i := range payload {
+		payload[i] = byte(i & 0xFF)
+	}
+	if err := os.WriteFile(p, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenDirectNVMe(p, 4096)
+	if err != nil {
+		t.Fatalf("OpenDirectNVMe: %v", err)
+	}
+	defer r.Close()
+	out := make([]byte, 100)
+	n, err := r.ReadAtAligned(out, 123)
+	if err != nil || n != 100 {
+		t.Fatalf("ReadAtAligned: n=%d err=%v", n, err)
+	}
+	for i := range out {
+		if out[i] != payload[123+i] {
+			t.Fatalf("DirectNVMe mismatch à %d: got=%d want=%d", i, out[i], payload[123+i])
+		}
+	}
+}

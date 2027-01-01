@@ -35,9 +35,16 @@ func (p *Passeur) SillageActive() bool {
 	return p.sillageKV != nil || p.sillageMoE != nil
 }
 
-// SillageStats retourne le nombre d'opérations Sillage et les octets économisés.
+// SillageStats retourne le nombre d'opérations Sillage (Go + runtime C llama.dll) et les octets économisés.
 func (p *Passeur) SillageStats() (ops uint64, savedBytes int64) {
-	return p.sillageOps.Load(), p.sillageSavedBytes.Load()
+	goOps := p.sillageOps.Load()
+	if p.bridge != nil {
+		dec, kv, moe, ok := p.bridge.SillageRuntimeStats()
+		if ok {
+			return goOps + dec + kv + moe, p.sillageSavedBytes.Load()
+		}
+	}
+	return goOps, p.sillageSavedBytes.Load()
 }
 
 // ReleaseExpertSpan relâche l'épinglage d'un expert Sillage après transfert DMA.
@@ -98,9 +105,9 @@ func BakeFileWithSillage(srcPath string) (rawBytes int, bakedBytes int, err erro
 	return rawBytes, bakedBytes, nil
 }
 
-// UnbakeFileWithSillage restaure un fichier binaire depuis son archive .sillage mappée (mmap).
+// UnbakeFileWithSillage restaure un fichier binaire depuis son archive .sillage via Direct-IO NVMe.
 func UnbakeFileWithSillage(bakedPath, dstPath string) error {
-	bf, err := sillage.OpenBaked(bakedPath)
+	bf, err := sillage.OpenBakedDirect(bakedPath)
 	if err != nil {
 		return err
 	}

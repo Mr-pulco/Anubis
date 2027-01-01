@@ -68,6 +68,27 @@ func (r *Runner) AllowExec() bool {
 	return r.cfg.AllowExec
 }
 
+func (r *Runner) WorkDir() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg.WorkDir
+}
+
+func (r *Runner) SetWorkDir(dir string) error {
+	abs, err := filepath.Abs(strings.TrimSpace(dir))
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf("répertoire invalide: %s", abs)
+	}
+	r.mu.Lock()
+	r.cfg.WorkDir = abs
+	r.mu.Unlock()
+	return nil
+}
+
 // NeedsApproval indique si un appel d'outil nécessite l'autorisation explicite de l'utilisateur.
 func (r *Runner) NeedsApproval(tc ToolCall) bool {
 	name := strings.ToLower(strings.TrimSpace(tc.Name))

@@ -45,6 +45,12 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 
 func (b *NativeBridge) Init(cfg cEngineConfig) error { return nil }
 func (b *NativeBridge) Shutdown()                    {}
+func (b *NativeBridge) SillageRuntimeStats() (uint64, uint64, uint64, bool) {
+	return 0, 0, 0, false
+}
+
+func (b *NativeBridge) SetLoadMode(mode int32) {}
+
 func (b *NativeBridge) LoadModel(modelPath, llamaDLLPath string, nGPULayers int32, nCtx, nThreads uint32) error {
 	return errors.New("non supporté")
 }

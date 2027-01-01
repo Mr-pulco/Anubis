@@ -68,6 +68,7 @@ type NativeBridge struct {
 	procInit         *syscall.LazyProc
 	procShutdown     *syscall.LazyProc
 	procLoadModel    *syscall.LazyProc
+	procSetLoadMode  *syscall.LazyProc
 	procUnloadModel  *syscall.LazyProc
 	procTokenize     *syscall.LazyProc
 	procTokenToPiece *syscall.LazyProc
@@ -87,7 +88,8 @@ type NativeBridge struct {
 	procEvict        *syscall.LazyProc
 	procDecay        *syscall.LazyProc
 	procGetStats     *syscall.LazyProc
-	procSetVRAM      *syscall.LazyProc
+	procSetVRAM         *syscall.LazyProc
+	procSillageStats    *syscall.LazyProc
 	procAVX2Dot      *syscall.LazyProc
 }
 
@@ -128,6 +130,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procInit:         dll.NewProc("anubis_init"),
 		procShutdown:     dll.NewProc("anubis_shutdown"),
 		procLoadModel:    dll.NewProc("anubis_load_model"),
+		procSetLoadMode:  dll.NewProc("anubis_llama_set_load_mode"),
 		procUnloadModel:  dll.NewProc("anubis_unload_model"),
 		procTokenize:     dll.NewProc("anubis_tokenize"),
 		procTokenToPiece: dll.NewProc("anubis_token_to_piece"),
@@ -148,6 +151,7 @@ func LoadNativeBridge(dllPath string) (*NativeBridge, error) {
 		procDecay:        dll.NewProc("anubis_decay_frequencies"),
 		procGetStats:     dll.NewProc("anubis_get_stats"),
 		procSetVRAM:      dll.NewProc("anubis_set_vram_budget"),
+		procSillageStats: dll.NewProc("anubis_llama_sillage_stats"),
 		procAVX2Dot:      dll.NewProc("anubis_avx2_dot_f32"),
 	}, nil
 }
@@ -169,6 +173,30 @@ func (b *NativeBridge) Init(cfg cEngineConfig) error {
 func (b *NativeBridge) Shutdown() {
 	if b != nil && b.loaded {
 		b.procShutdown.Call()
+	}
+}
+
+func (b *NativeBridge) SillageRuntimeStats() (decodeCalls, kvBlocks, moeTouches uint64, ok bool) {
+	if b == nil || !b.loaded || b.procSillageStats == nil {
+		return 0, 0, 0, false
+	}
+	if err := b.procSillageStats.Find(); err != nil {
+		return 0, 0, 0, false
+	}
+	r, _, _ := b.procSillageStats.Call(
+		uintptr(unsafe.Pointer(&decodeCalls)),
+		uintptr(unsafe.Pointer(&kvBlocks)),
+		uintptr(unsafe.Pointer(&moeTouches)),
+	)
+	return decodeCalls, kvBlocks, moeTouches, int32(r) != 0
+}
+
+func (b *NativeBridge) SetLoadMode(mode int32) {
+	if b == nil || !b.loaded || b.procSetLoadMode == nil {
+		return
+	}
+	if err := b.procSetLoadMode.Find(); err == nil {
+		_, _, _ = b.procSetLoadMode.Call(uintptr(mode))
 	}
 }
 

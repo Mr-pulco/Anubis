@@ -78,6 +78,7 @@ func runServe(args []string) {
 	nGPULayers := fs.Int("n-gpu-layers", -1, "Couches GPU (-1 = mode -cmoe : 100% couches denses GPU + experts MoE CPU)")
 	ctxSize := fs.Uint("ctx", 12288, "Taille de la fenêtre de contexte (tokens)")
 	useCUDA := fs.Bool("use-cuda", true, "Activer le Driver CUDA réel (nvcuda.dll) pour le double buffering DMA")
+	directIO := fs.Bool("direct-io", false, "Activer FILE_FLAG_NO_BUFFERING (I/O direct NVMe pour gros GGUF)")
 	dataDir := fs.String("data-dir", ".anubis_data", "Répertoire des archives ANUBIS01 et snapshots *.kvbin")
 	logFile := fs.String("log-file", "", "Fichier de logs lisible (par défaut <data-dir>/anubis.log)")
 	agentDir := fs.String("agent-dir", ".", "Répertoire de travail autorisé pour le Mode Agent")
@@ -187,6 +188,7 @@ func runServe(args []string) {
 		VRAMBudgetMB: uint32(*vramMB),
 		CPUThreads:   uint32(*cpuThreads),
 		UseCUDA:      *useCUDA,
+		DirectIO:     *directIO,
 		Flags:        flags,
 	}, tok)
 	if err != nil {
@@ -199,6 +201,7 @@ func runServe(args []string) {
 	log.Printf("[Sillage] Arène zéro-copie attachée au Passeur (KVRefiner + MoEStore, alignement 64o)")
 
 	pm := presets.NewManager()
+	_ = pm.LoadCustom(filepath.Join(*dataDir, "custom_presets.json"))
 	activePreset := pm.Active()
 	if flags.EnablePreheat && !flags.MVPMode {
 		promoted, dur, _ := pas.Preheat(activePreset.PinnedExperts, activePreset.ExpertVRAMBudgetMB)

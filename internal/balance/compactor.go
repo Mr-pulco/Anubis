@@ -13,9 +13,20 @@ import (
 )
 
 // Message représente un tour logique entrant depuis l'API OpenAI-compat.
+type Attachment struct {
+	Type          string `json:"type"` // image | video | audio | url
+	Name          string `json:"name,omitempty"`
+	Mime          string `json:"mime,omitempty"`
+	URL           string `json:"url,omitempty"`
+	Size          int64  `json:"size,omitempty"`
+	DataURL       string `json:"data_url,omitempty"`
+	ExtractedText string `json:"extracted_text,omitempty"`
+}
+
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role        string       `json:"role"`
+	Content     string       `json:"content"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // CompactResult retourne les chunks retenus et les statistiques de compaction.

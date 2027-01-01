@@ -1,11 +1,18 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +23,7 @@ import (
 	"anubis/internal/engine"
 	"anubis/internal/passeur"
 	"anubis/internal/presets"
+	"anubis/internal/providers"
 	"anubis/internal/reclaimer"
 	"anubis/internal/telemetry"
 	"anubis/internal/tts"
@@ -29,6 +37,7 @@ type Server struct {
 	kvStore     *embaumement.Store
 	passeur     *passeur.Passeur
 	presets     *presets.Manager
+	providers   *providers.Manager
 	reclaimer   *reclaimer.Reclaimer
 	telemetry   *telemetry.Collector
 	logHub      *telemetry.LogHub
@@ -65,6 +74,7 @@ func New(
 		kvStore:   kvStore,
 		passeur:   pas,
 		presets:   pm,
+		providers: providers.NewManager(filepath.Join(".anubis_data", "providers.json")),
 		reclaimer: rec,
 		telemetry: tel,
 		companion: companion.NewTracker(),
@@ -98,6 +108,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/presets", s.handleListPresets)
 	s.mux.HandleFunc("POST /v1/presets/activate", s.handleActivatePreset)
 	s.mux.HandleFunc("POST /v1/presets/update", s.handleUpdatePreset)
+	s.mux.HandleFunc("POST /v1/presets/create", s.handleCreatePreset)
+	s.mux.HandleFunc("POST /v1/presets/delete", s.handleDeletePreset)
 	s.mux.HandleFunc("POST /v1/experts/preheat", s.handlePreheat)
 	s.mux.HandleFunc("GET /v1/telemetry/stream", s.handleTelemetrySSE)
 	s.mux.HandleFunc("GET /v1/logs", s.handleLogs)
@@ -114,6 +126,18 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/companion/net", s.handleCompanionNet)
 	s.mux.HandleFunc("GET /v1/agent/pending", s.handleAgentPending)
 	s.mux.HandleFunc("POST /v1/agent/approve", s.handleAgentApprove)
+	s.mux.HandleFunc("GET /v1/agent/dir", s.handleAgentDir)
+	s.mux.HandleFunc("POST /v1/agent/dir", s.handleAgentDir)
+	s.mux.HandleFunc("GET /v1/chats", s.handleListChats)
+	s.mux.HandleFunc("POST /v1/chats/save", s.handleSaveChat)
+	s.mux.HandleFunc("POST /v1/chats/load", s.handleLoadChat)
+	s.mux.HandleFunc("POST /v1/chats/delete", s.handleDeleteChat)
+	s.mux.HandleFunc("POST /v1/bench/quick", s.handleQuickBench)
+	s.mux.HandleFunc("POST /v1/fetch-url", s.handleFetchURL)
+	s.mux.HandleFunc("GET /v1/providers", s.handleListProviders)
+	s.mux.HandleFunc("POST /v1/providers/save", s.handleSaveProvider)
+	s.mux.HandleFunc("POST /v1/providers/delete", s.handleDeleteProvider)
+	s.mux.HandleFunc("POST /v1/providers/activate", s.handleActivateProvider)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -164,6 +188,7 @@ type chatCompletionReq struct {
 	EnableThinking bool                 `json:"enable_thinking,omitempty"`
 	AutoRoute      bool                 `json:"auto_route,omitempty"`
 	AgentMode      bool                 `json:"agent_mode,omitempty"`
+	ClarifyMode    bool                 `json:"clarify_mode,omitempty"`
 	RequireConfirm bool                 `json:"require_confirm,omitempty"`
 }
 
@@ -206,7 +231,45 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if req.AgentMode && s.agentRunner != nil {
 		extraSys += s.agentRunner.SystemInstructionsWithExec(preset.ToolsAndGrammar.AllowedTools, req.RequireConfirm || s.agentRunner.AllowExec())
 	}
+	if req.ClarifyMode {
+		extraSys += "\n[MODE CLARIFICATION]\nSi la demande de l'utilisateur manque de précision ou comporte plusieurs options possibles, pose d'abord 1 à 3 questions courtes avec des propositions cliquables au format exact :\n[CHOIX: Ta question ? | Option 1 | Option 2 | Option 3]\nAttends sa réponse avant d'agir.\n"
+	}
 	lastUserMsg := req.Messages[len(req.Messages)-1].Content
+	// Enrichissement des pièces jointes (URL web extraite en direct + métadonnées image/vidéo/audio)
+	for mi := range req.Messages {
+		if len(req.Messages[mi].Attachments) == 0 {
+			continue
+		}
+		var attCtx strings.Builder
+		for _, att := range req.Messages[mi].Attachments {
+			switch att.Type {
+			case "url":
+				txt := att.ExtractedText
+				if txt == "" && att.URL != "" {
+					fCtx, fCancel := context.WithTimeout(r.Context(), 6*time.Second)
+					_, txt, _ = fetchURLReadable(fCtx, att.URL)
+					fCancel()
+				}
+				if txt != "" {
+					attCtx.WriteString(fmt.Sprintf("\n[Contenu URL %s]\n%s\n", att.URL, txt))
+				} else if att.URL != "" {
+					attCtx.WriteString(fmt.Sprintf("\n[Lien URL joint: %s]\n", att.URL))
+				}
+			case "file":
+				if att.ExtractedText != "" {
+					attCtx.WriteString(fmt.Sprintf("\n[Fichier joint %s]\n%s\n", att.Name, att.ExtractedText))
+				} else if att.Name != "" {
+					attCtx.WriteString(fmt.Sprintf("\n[Fichier joint: %s (%s, %d octets)]\n", att.Name, att.Mime, att.Size))
+				}
+			case "image", "video", "audio":
+				attCtx.WriteString(fmt.Sprintf("\n[Pièce jointe %s: %s (%s, %d octets) — noter que ce modèle GGUF texte sans projecteur vision/audio ne décode pas les pixels/ondes bruts]\n",
+					att.Type, att.Name, att.Mime, att.Size))
+			}
+		}
+		if attCtx.Len() > 0 {
+			req.Messages[mi].Content += attCtx.String()
+		}
+	}
 	if s.news != nil && s.news.IsEnabled() && companion.NeedsInternetLookup(lastUserMsg) {
 		newsCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		items := s.news.FetchContextForQuery(newsCtx, lastUserMsg)
@@ -226,6 +289,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sysContent := preset.SystemPrompt + extraSys
+	if s.providers != nil {
+		if extProv, useExt := s.providers.Active(); useExt {
+			s.proxyExternalChat(w, r, extProv, req, sysContent)
+			return
+		}
+	}
 	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
 		msgs = append(msgs, balance.Message{Role: "system", Content: req.Messages[0].Content + extraSys})
 		msgs = append(msgs, req.Messages[1:]...)
@@ -347,6 +416,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if req.AgentMode && s.agentRunner != nil {
 			maxSteps = s.agentRunner.MaxSteps()
 		}
+		effMaxTok := req.MaxTokens
+		if effMaxTok <= 0 {
+			effMaxTok = preset.Thinking.MaxOutputTokens
+		}
+		autoContLeft := 3
 		curMsgs := msgs
 		curPrompt := formattedPrompt
 		seenCalls := make(map[string]bool)
@@ -363,6 +437,37 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			lastRes = res
+
+			// Auto-compaction + continuation transparente si la limite de tokens est atteinte sans EOS
+			if (!req.AgentMode || s.agentRunner == nil) && effMaxTok > 0 && res.OutputTokens >= effMaxTok && autoContLeft > 0 {
+				autoContLeft--
+				maxSteps++
+				curMsgs = append(curMsgs,
+					balance.Message{Role: "assistant", Content: res.Text},
+					balance.Message{Role: "user", Content: "Continue exactement là où tu t'es arrêté, sans répéter le début."},
+				)
+				comp := s.compactor.Compact(curMsgs, preset.Compactor)
+				promptTokens = comp.FlatTokens
+				compactMs += comp.DurationMs
+				compMsgs := make([]balance.Message, 0, len(comp.Chunks))
+				for _, ch := range comp.Chunks {
+					role := ch.Role
+					if role == "" {
+						role = "user"
+					}
+					if ch.Flags&engine.ChunkFlagPinnedSystem != 0 || ch.Flags&engine.ChunkFlagReinjected != 0 {
+						role = "system"
+					}
+					compMsgs = append(compMsgs, balance.Message{Role: role, Content: ch.RawText})
+				}
+				if len(compMsgs) == 0 {
+					compMsgs = curMsgs
+				}
+				curPrompt = s.formatPrompt(compMsgs, req.EnableThinking)
+				log.Printf("[Balance][AutoContinue] Limite %d tokens atteinte -> compaction (%.2fms) et suite automatique",
+					effMaxTok, comp.DurationMs)
+				continue
+			}
 
 			if !req.AgentMode || s.agentRunner == nil {
 				break
@@ -759,6 +864,38 @@ func (s *Server) handleUpdatePreset(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[Preset] Paramètres mis à jour sur '%s' (threads=%d, temp=%.2f, top_p=%.2f, rep=%.2f, max_tokens=%d)",
 		p.ID, p.Thermal.MaxCPUThreads, p.Sampling.Temperature, p.Sampling.TopP, p.Sampling.RepeatPenalty, p.Thinking.MaxOutputTokens)
 	writeJSON(w, http.StatusOK, map[string]any{"preset": p})
+}
+
+func (s *Server) handleCreatePreset(w http.ResponseWriter, r *http.Request) {
+	var req presets.CustomPresetRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
+		return
+	}
+	p, err := s.presets.CreateCustom(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Preset] Preset custom créé: '%s' (%s, threads=%d, temp=%.2f)", p.Name, p.ID, p.Thermal.MaxCPUThreads, p.Sampling.Temperature)
+	writeJSON(w, http.StatusOK, map[string]any{"preset": p})
+}
+
+func (s *Server) handleDeletePreset(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PresetID string `json:"preset_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.PresetID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset_id requis"})
+		return
+	}
+	active, err := s.presets.DeleteCustom(body.PresetID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Preset] Preset custom supprimé: '%s' (actif: %s)", body.PresetID, active)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": body.PresetID, "active": active})
 }
 
 func (s *Server) handlePreheat(w http.ResponseWriter, r *http.Request) {
@@ -1226,6 +1363,449 @@ func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(ui.IndexHTML)
+}
+
+func (s *Server) chatsDir() string {
+	return filepath.Join(".anubis_data", "chats")
+}
+
+type savedChat struct {
+	ID        string            `json:"id"`
+	Title     string            `json:"title"`
+	PresetID  string            `json:"preset_id"`
+	UpdatedAt string            `json:"updated_at"`
+	Messages  []balance.Message `json:"messages"`
+}
+
+func sanitizeChatID(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func (s *Server) handleListChats(w http.ResponseWriter, _ *http.Request) {
+	dir := s.chatsDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"chats": []any{}})
+		return
+	}
+	type chatMeta struct {
+		ID        string `json:"id"`
+		Title     string `json:"title"`
+		PresetID  string `json:"preset_id"`
+		UpdatedAt string `json:"updated_at"`
+		Count     int    `json:"count"`
+	}
+	var out []chatMeta
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var sc savedChat
+		if json.Unmarshal(raw, &sc) == nil && sc.ID != "" {
+			out = append(out, chatMeta{
+				ID:        sc.ID,
+				Title:     sc.Title,
+				PresetID:  sc.PresetID,
+				UpdatedAt: sc.UpdatedAt,
+				Count:     len(sc.Messages),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	writeJSON(w, http.StatusOK, map[string]any{"chats": out})
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= max {
+		return string(r)
+	}
+	return strings.TrimSpace(string(r[:max])) + "..."
+}
+
+func deriveChatTitle(msgs []balance.Message, fallback string) string {
+	var userText, assistText string
+	for _, m := range msgs {
+		if m.Role == "user" && userText == "" && strings.TrimSpace(m.Content) != "" {
+			userText = strings.TrimSpace(m.Content)
+		}
+		if m.Role == "assistant" && assistText == "" && strings.TrimSpace(m.Content) != "" {
+			assistText = strings.TrimSpace(m.Content)
+		}
+	}
+	// Nettoie un éventuel bloc <think>...</think>
+	if idx := strings.Index(assistText, "</think>"); idx != -1 {
+		assistText = strings.TrimSpace(assistText[idx+8:])
+	} else if strings.HasPrefix(assistText, "<think>") {
+		assistText = ""
+	}
+
+	if assistText != "" {
+		for _, ln := range strings.Split(assistText, "\n") {
+			t := strings.TrimSpace(ln)
+			if t == "" || strings.HasPrefix(t, "```") {
+				continue
+			}
+			// Titre Markdown (# Titre) ou gras (**Titre**)
+			if strings.HasPrefix(t, "#") {
+				clean := strings.TrimSpace(strings.TrimLeft(t, "#"))
+				clean = strings.Trim(clean, "*_")
+				if clean != "" {
+					return truncateRunes(clean, 48)
+				}
+			}
+			if strings.HasPrefix(t, "**") && strings.HasSuffix(t, "**") && len(t) > 4 {
+				return truncateRunes(strings.Trim(t, "*"), 48)
+			}
+			break
+		}
+		// Si la demande utilisateur est courte/générique (ex: "raconte une histoire"), résume depuis la réponse
+		if len(strings.Fields(userText)) <= 4 {
+			for _, ln := range strings.Split(assistText, "\n") {
+				t := strings.TrimSpace(ln)
+				if t == "" || strings.HasPrefix(t, "```") {
+					continue
+				}
+				t = strings.Trim(t, "*_# ")
+				if dot := strings.IndexAny(t, ".!?"); dot > 8 && dot < 54 {
+					t = t[:dot]
+				}
+				if t != "" {
+					return truncateRunes(t, 48)
+				}
+			}
+		}
+	}
+	if userText != "" {
+		return truncateRunes(userText, 48)
+	}
+	return fallback
+}
+
+func (s *Server) handleSaveChat(w http.ResponseWriter, r *http.Request) {
+	var sc savedChat
+	if err := json.NewDecoder(r.Body).Decode(&sc); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	id := sanitizeChatID(sc.ID)
+	if id == "" {
+		id = fmt.Sprintf("chat_%d", time.Now().Unix())
+	}
+	sc.ID = id
+	if strings.TrimSpace(sc.Title) == "" {
+		sc.Title = deriveChatTitle(sc.Messages, id)
+	}
+	sc.UpdatedAt = time.Now().Format(time.RFC3339)
+	_ = os.MkdirAll(s.chatsDir(), 0o755)
+	data, _ := json.MarshalIndent(sc, "", "  ")
+	if err := os.WriteFile(filepath.Join(s.chatsDir(), id+".json"), data, 0o644); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": sc.ID, "title": sc.Title, "updated_at": sc.UpdatedAt})
+}
+
+func (s *Server) handleLoadChat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	id := sanitizeChatID(body.ID)
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id invalide"})
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(s.chatsDir(), id+".json"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "conversation introuvable"})
+		return
+	}
+	var sc savedChat
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, sc)
+}
+
+func (s *Server) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	id := sanitizeChatID(body.ID)
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id invalide"})
+		return
+	}
+	_ = os.Remove(filepath.Join(s.chatsDir(), id+".json"))
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+func (s *Server) handleAgentDir(w http.ResponseWriter, r *http.Request) {
+	if s.agentRunner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agentRunner absent"})
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{"dir": s.agentRunner.WorkDir()})
+		return
+	}
+	var body struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	if err := s.agentRunner.SetWorkDir(body.Dir); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Agent] Répertoire de travail mis à jour: %s", s.agentRunner.WorkDir())
+	writeJSON(w, http.StatusOK, map[string]any{"dir": s.agentRunner.WorkDir()})
+}
+
+func (s *Server) handleQuickBench(w http.ResponseWriter, r *http.Request) {
+	p := s.presets.Active()
+	prompt := p.SystemPrompt + "\n\nUser: Écris une fonction quicksort en Go.\nAssistant:"
+	res, err := s.passeur.GenerateStream(r.Context(), s.tokenizer.Encode(prompt), prompt, p, 96, nil)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	sOps, sSaved := s.passeur.SillageStats()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"preset":      p.ID,
+		"out_toks":    res.OutputTokens,
+		"ttft_ms":     res.TTFTMs,
+		"tok_per_s":   res.DecodeTokPerS,
+		"sillage_ops": sOps,
+		"saved_kb":    float64(sSaved) / 1024.0,
+	})
+}
+
+var (
+	reScriptStyle = regexp.MustCompile(`(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>`)
+	reHTMLTags    = regexp.MustCompile(`(?s)<[^>]+>`)
+	reTitleTag    = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	reMultiSpace  = regexp.MustCompile(`\s{2,}`)
+)
+
+func fetchURLReadable(ctx context.Context, rawURL string) (title, text string, err error) {
+	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+		return "", "", fmt.Errorf("URL doit commencer par http:// ou https://")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("User-Agent", "Anubis/1.0")
+	resp, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return "", "", err
+	}
+	html := string(body)
+	if m := reTitleTag.FindStringSubmatch(html); len(m) > 1 {
+		title = strings.TrimSpace(reMultiSpace.ReplaceAllString(reHTMLTags.ReplaceAllString(m[1], " "), " "))
+	}
+	clean := reScriptStyle.ReplaceAllString(html, " ")
+	clean = reHTMLTags.ReplaceAllString(clean, " ")
+	clean = strings.TrimSpace(reMultiSpace.ReplaceAllString(clean, " "))
+	if len(clean) > 6000 {
+		clean = clean[:6000] + "..."
+	}
+	return title, clean, nil
+}
+
+func (s *Server) handleFetchURL(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.URL) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url requise"})
+		return
+	}
+	title, text, err := fetchURLReadable(r.Context(), strings.TrimSpace(body.URL))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"url":   strings.TrimSpace(body.URL),
+		"title": title,
+		"text":  text,
+	})
+}
+
+func (s *Server) handleListProviders(w http.ResponseWriter, _ *http.Request) {
+	if s.providers == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"active": "local", "providers": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":    s.providers.ActiveID(),
+		"providers": s.providers.List(),
+	})
+}
+
+func (s *Server) handleSaveProvider(w http.ResponseWriter, r *http.Request) {
+	var p providers.ExternalProvider
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
+		return
+	}
+	pub, err := s.providers.Upsert(p)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Provider] Connexion API enregistrée: %s (%s · %s)", pub.Name, pub.Kind, pub.Model)
+	writeJSON(w, http.StatusOK, map[string]any{"provider": pub})
+}
+
+func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id requis"})
+		return
+	}
+	s.providers.Delete(body.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": body.ID, "active": s.providers.ActiveID()})
+}
+
+func (s *Server) handleActivateProvider(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	if err := s.providers.SetActive(body.ID); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	log.Printf("[Provider] Moteur actif basculé vers: %s", s.providers.ActiveID())
+	writeJSON(w, http.StatusOK, map[string]any{"active": s.providers.ActiveID()})
+}
+
+func (s *Server) proxyExternalChat(w http.ResponseWriter, r *http.Request, prov providers.ExternalProvider, req chatCompletionReq, sysContent string) {
+	if prov.APIKey == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "clé API manquante pour " + prov.Name})
+		return
+	}
+
+	type extMsg struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}
+	outMsgs := make([]extMsg, 0, len(req.Messages)+1)
+	if sysContent != "" {
+		outMsgs = append(outMsgs, extMsg{Role: "system", Content: sysContent})
+	}
+	for _, m := range req.Messages {
+		// Support multimodal image_url vers OpenRouter / Gemini / OpenAI si des images sont jointes
+		var parts []map[string]any
+		hasImage := false
+		for _, att := range m.Attachments {
+			if att.Type == "image" && att.DataURL != "" {
+				hasImage = true
+				parts = append(parts, map[string]any{
+					"type":      "image_url",
+					"image_url": map[string]string{"url": att.DataURL},
+				})
+			}
+		}
+		if hasImage {
+			parts = append([]map[string]any{{"type": "text", "text": m.Content}}, parts...)
+			outMsgs = append(outMsgs, extMsg{Role: m.Role, Content: parts})
+		} else {
+			outMsgs = append(outMsgs, extMsg{Role: m.Role, Content: m.Content})
+		}
+	}
+
+	payload := map[string]any{
+		"model":    prov.Model,
+		"messages": outMsgs,
+		"stream":   req.Stream,
+	}
+	if req.MaxTokens > 0 {
+		payload["max_tokens"] = req.MaxTokens
+	}
+	if req.Temperature != nil {
+		payload["temperature"] = *req.Temperature
+	}
+
+	bodyBytes, _ := json.Marshal(payload)
+	endpoint := strings.TrimRight(prov.BaseURL, "/") + "/chat/completions"
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	upReq.Header.Set("Content-Type", "application/json")
+	upReq.Header.Set("Authorization", "Bearer "+prov.APIKey)
+
+	resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(upReq)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		writeJSON(w, resp.StatusCode, map[string]string{"error": fmt.Sprintf("%s (%d): %s", prov.Name, resp.StatusCode, strings.TrimSpace(string(errRaw)))})
+		return
+	}
+
+	if !req.Stream {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher, _ := w.(http.Flusher)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		_, _ = fmt.Fprintf(w, "%s\n", line)
+		if line == "" && flusher != nil {
+			flusher.Flush()
+		}
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.

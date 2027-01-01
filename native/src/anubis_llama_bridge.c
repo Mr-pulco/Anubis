@@ -203,7 +203,8 @@ typedef llama_sampler*       (*pfn_llama_sampler_init_grammar)(const llama_vocab
 typedef void                 (*pfn_llama_sampler_apply)(llama_sampler* smpl, llama_token_data_array* cur_p);
 typedef void                 (*pfn_llama_sampler_accept)(llama_sampler* smpl, llama_token token);
 typedef void                 (*pfn_llama_sampler_free)(llama_sampler* smpl);
-typedef int32_t              (*pfn_llama_set_adapter_cvec)(llama_context* ctx, const float* data, size_t len, int32_t n_embd, int32_t il_start, int32_t il_end);
+typedef int                  (*pfn_llama_set_adapter_cvec)(llama_context* ctx, const float* data, size_t len, int32_t n_embd, int32_t il_start, int32_t il_end);
+typedef int                  (*pfn_llama_sillage_get_stats)(uint64_t* out_decode_calls, uint64_t* out_kv_blocks, uint64_t* out_moe_touches);
 
 typedef struct {
 #ifdef _WIN32
@@ -291,6 +292,7 @@ typedef struct {
     pfn_llama_sampler_accept sampler_accept;
     pfn_llama_sampler_free sampler_free;
     pfn_llama_set_adapter_cvec set_adapter_cvec;
+    pfn_llama_sillage_get_stats sillage_get_stats;
 } LlamaBridge;
 
 static LlamaBridge g_llama = {0};
@@ -354,6 +356,12 @@ static void anubis_quiet_llama_log(int level, const char* text, void* user_data)
     }
 }
 
+static int32_t g_llama_load_mode = 0; /* 0 = NONE (RAM), 4 = DIRECT_IO (FILE_FLAG_NO_BUFFERING) */
+
+ANUBIS_API void anubis_llama_set_load_mode(int32_t load_mode) {
+    g_llama_load_mode = load_mode;
+}
+
 int anubis_llama_load(const char* model_path, const char* llama_dll_path,
                       int32_t n_gpu_layers, uint32_t n_ctx, uint32_t n_threads) {
 #ifndef _WIN32
@@ -386,6 +394,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.model_n_embd         = (pfn_llama_model_n_embd)GetProcAddress(h, "llama_model_n_embd");
     g_llama.model_n_layer        = (pfn_llama_model_n_layer)GetProcAddress(h, "llama_model_n_layer");
     g_llama.model_n_embd_nextn   = (pfn_llama_model_n_embd_nextn)GetProcAddress(h, "llama_model_n_embd_nextn");
+    pfn_llama_model_n_embd fn_n_layer_nextn = (pfn_llama_model_n_embd)GetProcAddress(h, "llama_model_n_layer_nextn");
+    pfn_llama_model_n_embd fn_n_embd_out    = (pfn_llama_model_n_embd)GetProcAddress(h, "llama_model_n_embd_out");
     g_llama.tokenize             = (pfn_llama_tokenize)GetProcAddress(h, "llama_tokenize");
     g_llama.token_to_piece       = (pfn_llama_token_to_piece)GetProcAddress(h, "llama_token_to_piece");
     g_llama.batch_get_one        = (pfn_llama_batch_get_one)GetProcAddress(h, "llama_batch_get_one");
@@ -420,6 +430,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.sampler_accept              = (pfn_llama_sampler_accept)GetProcAddress(h, "llama_sampler_accept");
     g_llama.sampler_free                = (pfn_llama_sampler_free)GetProcAddress(h, "llama_sampler_free");
     g_llama.set_adapter_cvec            = (pfn_llama_set_adapter_cvec)GetProcAddress(h, "llama_set_adapter_cvec");
+    g_llama.sillage_get_stats           = (pfn_llama_sillage_get_stats)GetProcAddress(h, "llama_sillage_get_stats");
 
     if (!g_llama.backend_init || !g_llama.model_default_params || !g_llama.ctx_default_params ||
         !g_llama.model_load || !g_llama.init_from_model || !g_llama.get_vocab ||
@@ -437,7 +448,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.backend_init();
 
     llama_model_params mparams = g_llama.model_default_params();
-    mparams.load_mode = 0; /* LLAMA_LOAD_MODE_NONE */
+    mparams.load_mode = g_llama_load_mode; /* 0=NONE ou 4=DIRECT_IO */
     mparams.use_extra_bufts = true;
     mparams.load_mtp = true;
 
@@ -463,19 +474,27 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     }
 
     g_llama.model = g_llama.model_load(model_path, mparams);
+    if (!g_llama.model && mparams.load_mode != 0) {
+        mparams.load_mode = 0; /* Repli automatique sur chargement standard si DIRECT_IO échoue */
+        g_llama.model = g_llama.model_load(model_path, mparams);
+    }
     if (!g_llama.model) {
         anubis_llama_unload();
         return ANUBIS_ERR_IO;
     }
 
     int32_t embd_nextn = g_llama.model_n_embd_nextn ? g_llama.model_n_embd_nextn(g_llama.model) : 0;
+    if (embd_nextn == 0 && fn_n_layer_nextn && fn_n_layer_nextn(g_llama.model) > 0) {
+        embd_nextn = fn_n_embd_out ? fn_n_embd_out(g_llama.model)
+                                   : (g_llama.model_n_embd ? g_llama.model_n_embd(g_llama.model) : 0);
+    }
 
     llama_context_params cparams = g_llama.ctx_default_params();
     cparams.n_ctx = n_ctx > 0 ? n_ctx : 12288;
     cparams.n_batch = 512;
     cparams.n_ubatch = 512;
     cparams.n_seq_max = 1;
-    cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN pour rollback MTP fiable */
+    cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN uniquement si MTP actif */
     cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
     cparams.n_threads_batch = 12; /* 12 threads SMT Ryzen 9 pour prefill rapide */
     cparams.flash_attn_type = 1;
@@ -1033,13 +1052,13 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
 
     if (accepted > 1) {
         g_llama.spec_miss_streak = 0;
-        g_llama.spec_backoff = 16;
+        g_llama.spec_backoff = 4;
     } else {
         g_llama.spec_miss_streak++;
         if (g_llama.spec_miss_streak >= 4) {
-            int cd = g_llama.spec_backoff > 0 ? g_llama.spec_backoff : 16;
+            int cd = g_llama.spec_backoff > 0 ? g_llama.spec_backoff : 4;
             g_llama.spec_cooldown = cd;
-            if (g_llama.spec_backoff < 64) {
+            if (g_llama.spec_backoff < 8) {
                 g_llama.spec_backoff = cd * 2;
             }
             g_llama.spec_miss_streak = 0;
@@ -1057,6 +1076,11 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
     g_llama.n_past = next_pos;
     *out_accepted = accepted;
     return ANUBIS_OK;
+}
+
+ANUBIS_API int anubis_llama_sillage_stats(uint64_t* out_decode_calls, uint64_t* out_kv_blocks, uint64_t* out_moe_touches) {
+    if (!g_llama.active || !g_llama.sillage_get_stats) return 0;
+    return g_llama.sillage_get_stats(out_decode_calls, out_kv_blocks, out_moe_touches);
 }
 
 int anubis_llama_state_save(const char* path) {

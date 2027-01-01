@@ -253,12 +253,12 @@
 
     /* === INSPECTEUR MULTI-ONGLETS === */
     .insp-tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-      padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--bg-card);
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+      padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--bg-card);
     }
     .insp-tab {
       border: 1px solid transparent; background: transparent; color: var(--text-soft);
-      font-family: var(--mono); font-size: 10.5px; padding: 6px 4px; border-radius: 7px;
+      font-family: var(--mono); font-size: 10px; padding: 6px 2px; border-radius: 7px;
       cursor: pointer; text-align: center; transition: background .12s ease, color .12s ease, border-color .12s ease;
     }
     .insp-tab:hover { color: var(--text); background: var(--bg-hover); }
@@ -527,6 +527,9 @@
         <span id="sseDot" class="brand-dot"></span>
         <span class="brand-name">ANUBIS</span>
         <span id="m_preset" class="brand-preset">—</span>
+        <select id="engineSelect" onchange="activateProvider(this.value)" title="Moteur d'inférence actif (Local GGUF ou API Internet)" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:3px 7px;font-family:var(--mono);font-size:11px;cursor:pointer;max-width:165px;">
+          <option value="local">Local (GGUF)</option>
+        </select>
       </div>
 
       <div class="telemetry">
@@ -556,53 +559,13 @@
     </header>
 
     <div id="mainGrid" class="main">
-      <aside class="settings-pane">
-        <div class="panel">
-          <div class="panel-head"><span>Presets</span><span id="presetSwitchMs"></span></div>
-          <div id="presets" class="preset-list"></div>
+      <aside class="settings-pane" style="width:265px;">
+        <div style="padding:12px 12px 8px; display:flex; flex-direction:column; gap:8px; border-bottom:1px solid var(--border);">
+          <button type="button" onclick="clearChat()" style="width:100%; background:var(--bg-card); color:var(--text); border:1px solid var(--border-strong); border-radius:8px; padding:8px 10px; font-size:12px; font-weight:600; cursor:pointer; text-align:left;">+ Nouvelle discussion</button>
+          <input id="chatSearch" type="text" placeholder="Rechercher une discussion..." oninput="renderSavedChats()" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:11.5px; outline:none;" />
         </div>
-        <div class="panel" style="border-bottom:1px solid var(--border); padding: 10px 16px;">
-          <div class="panel-head" style="margin-bottom:0;">
-            <span>Paramètres</span>
-            <span id="cfgPresetName" style="color:var(--accent)">—</span>
-          </div>
-        </div>
-        <div class="settings-body">
-          <div class="field field-grow">
-            <label for="cfgSysPrompt">System Prompt</label>
-            <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
-          </div>
-          <div class="fields-stack">
-            <div class="field">
-              <div class="slider-head"><label for="cfgTemp">Température</label><span id="valTemp" class="slider-val">0.20</span></div>
-              <input id="cfgTemp" type="range" step="0.05" min="0" max="2" oninput="updateSliderLabel('cfgTemp','valTemp',2)" />
-            </div>
-            <div class="field">
-              <div class="slider-head"><label for="cfgTopP">Top-P</label><span id="valTopP" class="slider-val">0.90</span></div>
-              <input id="cfgTopP" type="range" step="0.05" min="0.05" max="1" oninput="updateSliderLabel('cfgTopP','valTopP',2)" />
-            </div>
-            <div class="field">
-              <div class="slider-head"><label for="cfgRep">Repeat Pen.</label><span id="valRep" class="slider-val">1.10</span></div>
-              <input id="cfgRep" type="range" step="0.02" min="1" max="2" oninput="updateSliderLabel('cfgRep','valRep',2)" />
-            </div>
-            <div class="field">
-              <div class="slider-head"><label for="cfgMaxTok">Max Tokens</label><span id="valMaxTok" class="slider-val">4096</span></div>
-              <input id="cfgMaxTok" type="range" step="128" min="64" max="8192" oninput="updateSliderLabel('cfgMaxTok','valMaxTok',0)" />
-            </div>
-            <div class="field">
-              <div class="slider-head"><label for="cfgThreads">Threads CPU</label><span id="valThreads" class="slider-val">7</span></div>
-              <input id="cfgThreads" type="range" step="1" min="1" max="16" oninput="updateSliderLabel('cfgThreads','valThreads',0)" />
-            </div>
-            <div class="field">
-              <div class="slider-head"><label for="cfgCtx">Contexte Max</label><span id="valCtx" class="slider-val">16384</span></div>
-              <input id="cfgCtx" type="range" step="1024" min="1024" max="32768" oninput="updateSliderLabel('cfgCtx','valCtx',0)" />
-            </div>
-          </div>
-        </div>
-        <div class="settings-foot">
-          <span id="saveNote" class="save-note"></span>
-          <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
-        </div>
+        <div style="padding:8px 12px 4px; font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);">Discussions</div>
+        <div id="savedChatsList" style="flex:1; overflow-y:auto; padding:4px 10px 12px; display:flex; flex-direction:column; gap:4px;"></div>
       </aside>
 
       <section class="chat-col">
@@ -615,11 +578,16 @@
 
         <div class="composer-area">
           <div class="composer">
+            <div id="attachStrip" style="display:none; flex-wrap:wrap; gap:6px; margin-bottom:8px;"></div>
+            <input id="mediaFileInput" type="file" accept="image/*,video/*,audio/*,.txt,.md,.go,.c,.cpp,.h,.hpp,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.toml,.xml,.csv,.log,.ps1,.sh,.bat,.sql,.html,.css,.rs,.java,.ini,.conf,.env" multiple style="display:none;" onchange="handleMediaFiles(this.files)" />
             <textarea id="promptInput" rows="2" placeholder="Message..."></textarea>
             <div class="composer-bar">
-              <div class="composer-left">
+              <div class="composer-left" style="flex-wrap:wrap; gap:10px;">
+                <button type="button" class="btn btn-subtle" style="padding:4px 9px;font-size:11.5px;" onclick="document.getElementById('mediaFileInput').click()" title="Joindre fichier texte, code, image, vidéo ou audio">+ Fichier</button>
+                <button type="button" class="btn btn-subtle" style="padding:4px 9px;font-size:11.5px;" onclick="promptAttachURL()" title="Joindre et lire une URL web">+ URL</button>
                 <label class="toggle"><input type="checkbox" id="agentToggle" /> Mode Agent</label>
                 <label class="toggle"><input type="checkbox" id="thinkToggle" /> Réflexion</label>
+                <label class="toggle" title="Demande à Anubis de poser des questions avec propositions cliquables si la demande est ambiguë"><input type="checkbox" id="clarifyToggle" /> Clarifier</label>
                 <span id="liveNote" class="live-note">Prêt</span>
               </div>
               <div class="composer-right">
@@ -633,15 +601,71 @@
         </div>
       </section>
 
-      <aside class="inspector">
+      <aside class="inspector" style="width:350px;">
         <div class="insp-tabs">
-          <button class="insp-tab active" data-insp="logs" onclick="switchInspector('logs')">Logs</button>
+          <button class="insp-tab active" data-insp="presets" onclick="switchInspector('presets')">Presets</button>
           <button class="insp-tab" data-insp="hw" onclick="switchInspector('hw')">Télémétrie</button>
           <button class="insp-tab" data-insp="agent" onclick="switchInspector('agent')">Agent</button>
           <button class="insp-tab" data-insp="cfg" onclick="switchInspector('cfg')">Config</button>
+          <button class="insp-tab" data-insp="logs" onclick="switchInspector('logs')">Logs</button>
         </div>
 
-        <div id="insp-logs" class="insp-view active">
+        <div id="insp-presets" class="insp-view active">
+          <div class="panel">
+            <div class="panel-head">
+              <span>Presets</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span id="presetSwitchMs"></span>
+                <button type="button" onclick="openCustomPresetModal()" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;padding:2px 7px;font-size:10px;cursor:pointer;">+ Custom</button>
+              </div>
+            </div>
+            <div id="presets" class="preset-list"></div>
+          </div>
+          <div class="panel" style="border-bottom:1px solid var(--border); padding: 10px 16px;">
+            <div class="panel-head" style="margin-bottom:0;">
+              <span>Paramètres</span>
+              <span id="cfgPresetName" style="color:var(--accent)">—</span>
+            </div>
+          </div>
+          <div class="settings-body">
+            <div class="field field-grow">
+              <label for="cfgSysPrompt">System Prompt</label>
+              <textarea id="cfgSysPrompt" placeholder="Instructions système du modèle..."></textarea>
+            </div>
+            <div class="fields-stack">
+              <div class="field">
+                <div class="slider-head"><label for="cfgTemp">Température</label><span id="valTemp" class="slider-val">0.20</span></div>
+                <input id="cfgTemp" type="range" step="0.05" min="0" max="2" oninput="updateSliderLabel('cfgTemp','valTemp',2)" />
+              </div>
+              <div class="field">
+                <div class="slider-head"><label for="cfgTopP">Top-P</label><span id="valTopP" class="slider-val">0.90</span></div>
+                <input id="cfgTopP" type="range" step="0.05" min="0.05" max="1" oninput="updateSliderLabel('cfgTopP','valTopP',2)" />
+              </div>
+              <div class="field">
+                <div class="slider-head"><label for="cfgRep">Repeat Pen.</label><span id="valRep" class="slider-val">1.10</span></div>
+                <input id="cfgRep" type="range" step="0.02" min="1" max="2" oninput="updateSliderLabel('cfgRep','valRep',2)" />
+              </div>
+              <div class="field">
+                <div class="slider-head"><label for="cfgMaxTok">Max Tokens</label><span id="valMaxTok" class="slider-val">4096</span></div>
+                <input id="cfgMaxTok" type="range" step="128" min="64" max="8192" oninput="updateSliderLabel('cfgMaxTok','valMaxTok',0)" />
+              </div>
+              <div class="field">
+                <div class="slider-head"><label for="cfgThreads">Threads CPU</label><span id="valThreads" class="slider-val">7</span></div>
+                <input id="cfgThreads" type="range" step="1" min="1" max="16" oninput="updateSliderLabel('cfgThreads','valThreads',0)" />
+              </div>
+              <div class="field">
+                <div class="slider-head"><label for="cfgCtx">Contexte Max</label><span id="valCtx" class="slider-val">16384</span></div>
+                <input id="cfgCtx" type="range" step="1024" min="1024" max="32768" oninput="updateSliderLabel('cfgCtx','valCtx',0)" />
+              </div>
+            </div>
+          </div>
+          <div class="settings-foot">
+            <span id="saveNote" class="save-note"></span>
+            <button class="btn btn-primary" onclick="saveSettings()">Appliquer</button>
+          </div>
+        </div>
+
+        <div id="insp-logs" class="insp-view">
           <div class="logs-panel">
             <div class="panel-head">
               <span>Journal système</span>
@@ -692,11 +716,25 @@
               <div class="hw-row"><span class="hw-k">Sillage (Zéro-Copie)</span><span class="hw-v" id="hw_sillage">—</span></div>
               <div class="hw-row"><span class="hw-k">Forks CoW</span><span class="hw-v" id="hw_cow">0</span></div>
             </div>
+            <div class="hw-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="hw-k">Bench rapide</span>
+                <button type="button" id="btnQuickBench" onclick="runQuickBench()" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;padding:2px 8px;font-size:10px;cursor:pointer;">Lancer</button>
+              </div>
+              <div id="quickBenchOut" style="font-family:var(--mono);font-size:10.5px;color:var(--text-soft);margin-top:4px;">—</div>
+            </div>
           </div>
         </div>
 
         <div id="insp-agent" class="insp-view">
           <div class="insp-pad">
+            <div class="hw-card" style="margin-bottom:8px;">
+              <div class="hw-k" style="margin-bottom:4px;">Workspace Agent (--agent-dir)</div>
+              <div style="display:flex;gap:4px;">
+                <input id="agentDirInput" type="text" style="flex:1;min-width:0;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:11px;font-family:var(--mono);" />
+                <button type="button" onclick="applyAgentDir()" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;padding:4px 8px;font-size:10px;cursor:pointer;">OK</button>
+              </div>
+            </div>
             <div class="panel-head" style="margin-bottom:0;">
               <span>Trace Agent (<span id="agentCount">0</span>)</span>
               <button class="copy-btn" onclick="exportSession()">Exporter JSON</button>
@@ -713,6 +751,58 @@
           </div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <div id="customPresetModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.72); backdrop-filter:blur(4px); z-index:9999; align-items:center; justify-content:center;">
+    <div style="background:var(--bg-elev); border:1px solid var(--border-strong); border-radius:10px; width:min(460px, 92vw); padding:16px; display:flex; flex-direction:column; gap:10px; box-shadow:var(--shadow);">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:13px;">Nouveau Preset Custom</strong>
+        <button type="button" onclick="closeCustomPresetModal()" style="background:none; border:none; color:var(--text-soft); font-size:16px; cursor:pointer;">×</button>
+      </div>
+      <div class="field">
+        <label for="cpName">Nom du preset</label>
+        <input id="cpName" type="text" placeholder="Ex: Code Rust Rapide" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:12px;" />
+      </div>
+      <div class="field">
+        <label for="cpSysPrompt">System Prompt</label>
+        <textarea id="cpSysPrompt" rows="3" placeholder="Instructions système..." style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:12px; resize:vertical;"></textarea>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div class="field">
+          <label for="cpTemp">Température</label>
+          <input id="cpTemp" type="number" step="0.05" min="0" max="2" value="0.15" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;" />
+        </div>
+        <div class="field">
+          <label for="cpTopP">Top-P</label>
+          <input id="cpTopP" type="number" step="0.02" min="0.05" max="1" value="0.92" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;" />
+        </div>
+        <div class="field">
+          <label for="cpRep">Repeat Penalty</label>
+          <input id="cpRep" type="number" step="0.02" min="1" max="1.5" value="1.06" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;" />
+        </div>
+        <div class="field">
+          <label for="cpThreads">Threads CPU</label>
+          <input id="cpThreads" type="number" min="1" max="16" value="7" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;" />
+        </div>
+        <div class="field">
+          <label for="cpMaxTok">Max Tokens</label>
+          <input id="cpMaxTok" type="number" min="128" max="16384" step="128" value="4096" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;" />
+        </div>
+        <div class="field">
+          <label for="cpProfile">Profil thermique</label>
+          <select id="cpProfile" style="width:100%; background:var(--bg-code); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-size:12px;">
+            <option value="balanced">balanced</option>
+            <option value="turbo">turbo</option>
+            <option value="silent">silent</option>
+          </select>
+        </div>
+      </div>
+      <div id="cpError" style="font-size:11px; color:var(--danger); display:none;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button type="button" onclick="closeCustomPresetModal()" style="background:var(--bg-card); color:var(--text-soft); border:1px solid var(--border); border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer;">Annuler</button>
+        <button type="button" onclick="createCustomPreset()" style="background:var(--accent); color:var(--accent-fg); border:none; border-radius:6px; padding:6px 14px; font-size:12px; font-weight:600; cursor:pointer;">Créer &amp; Activer</button>
+      </div>
     </div>
   </div>
 
@@ -821,14 +911,63 @@
       return out;
     }
 
+    function renderMathExpr(tex) {
+      let t = escapeHtml(tex.trim());
+      const syms = {
+        "\\\\approx": "≈", "\\\\times": "×", "\\\\cdot": "·", "\\\\div": "÷",
+        "\\\\pm": "±", "\\\\leq": "≤", "\\\\le": "≤", "\\\\geq": "≥", "\\\\ge": "≥",
+        "\\\\neq": "≠", "\\\\ne": "≠", "\\\\to": "→", "\\\\rightarrow": "→",
+        "\\\\leftarrow": "←", "\\\\Rightarrow": "⇒", "\\\\infty": "∞",
+        "\\\\alpha": "α", "\\\\beta": "β", "\\\\gamma": "γ", "\\\\delta": "δ",
+        "\\\\epsilon": "ε", "\\\\theta": "θ", "\\\\lambda": "λ", "\\\\mu": "μ",
+        "\\\\pi": "π", "\\\\sigma": "σ", "\\\\tau": "τ", "\\\\phi": "φ",
+        "\\\\omega": "ω", "\\\\Delta": "Δ", "\\\\Sigma": "Σ", "\\\\Omega": "Ω"
+      };
+      for (const [k, v] of Object.entries(syms)) {
+        t = t.replace(new RegExp(k + "(?![a-zA-Z])", "g"), v);
+      }
+      t = t.replace(/\\text\{([^}]*)\}/g, '<span style="font-family:var(--sans);font-style:normal;">$1</span>');
+      t = t.replace(/\\mathrm\{([^}]*)\}/g, '<span style="font-style:normal;">$1</span>');
+      t = t.replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)');
+      t = t.replace(/\\sqrt\{([^}]*)\}/g, '√($1)');
+      t = t.replace(/_\{([^}]*)\}/g, '<sub>$1</sub>');
+      t = t.replace(/\^\{([^}]*)\}/g, '<sup>$1</sup>');
+      t = t.replace(/_([a-zA-Z0-9])/g, '<sub>$1</sub>');
+      t = t.replace(/\^([a-zA-Z0-9])/g, '<sup>$1</sup>');
+      return t;
+    }
+
     function formatInlineMarkdown(raw) {
-      let s = escapeHtml(raw);
+      let s = raw;
       const inlines = [];
       s = s.replace(/`([^`\n]+)`/g, (_, code) => {
         const idx = inlines.length;
-        inlines.push(`<code class="inline">${code}</code>`);
+        inlines.push(`<code class="inline">${escapeHtml(code)}</code>`);
         return `@@INL_${idx}@@`;
       });
+      // Formules mathématiques bloc $$...$$ / \[...\] et inline $...$ / \(...\)
+      s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
+        const idx = inlines.length;
+        inlines.push(`<div style="margin:8px 0;padding:8px 12px;background:var(--bg-code);border:1px solid var(--border);border-radius:8px;font-family:Cambria,Georgia,serif;font-size:14.5px;text-align:center;overflow-x:auto;">${renderMathExpr(tex)}</div>`);
+        return `@@INL_${idx}@@`;
+      });
+      s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => {
+        const idx = inlines.length;
+        inlines.push(`<div style="margin:8px 0;padding:8px 12px;background:var(--bg-code);border:1px solid var(--border);border-radius:8px;font-family:Cambria,Georgia,serif;font-size:14.5px;text-align:center;overflow-x:auto;">${renderMathExpr(tex)}</div>`);
+        return `@@INL_${idx}@@`;
+      });
+      s = s.replace(/\\\(([^\n]+?)\\\)/g, (_, tex) => {
+        const idx = inlines.length;
+        inlines.push(`<span style="font-family:Cambria,Georgia,serif;font-style:italic;padding:0 2px;">${renderMathExpr(tex)}</span>`);
+        return `@@INL_${idx}@@`;
+      });
+      s = s.replace(/\$([^\n$]+?)\$/g, (_, tex) => {
+        if (/^\s*\d/.test(tex) && !/[\\_^=]/.test(tex)) return "$" + tex + "$";
+        const idx = inlines.length;
+        inlines.push(`<span style="font-family:Cambria,Georgia,serif;font-style:italic;padding:0 2px;">${renderMathExpr(tex)}</span>`);
+        return `@@INL_${idx}@@`;
+      });
+      s = escapeHtml(s);
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
       s = s.replace(/\*\*\*([^\n*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
       s = s.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
@@ -889,6 +1028,25 @@
           }
           const thHtml = headers.map(h => `<th>${formatInlineMarkdown(h)}</th>`).join("");
           html += `<div class="md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+          continue;
+        }
+
+        // Bloc interactif [CHOIX: question | opt1 | opt2 | ...]
+        const choiceMatch = trimmed.match(/^\[CHOIX:\s*(.+)\]$/i);
+        if (choiceMatch) {
+          const parts = choiceMatch[1].split("|").map(x => x.trim()).filter(Boolean);
+          const q = parts[0] || "Précision requise :";
+          const opts = parts.slice(1);
+          const btnsHtml = opts.map(o => `<button type="button" class="choice-opt-btn" onclick="submitChoiceReply(this)" data-choice="${escapeHtml(o)}" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;text-align:left;">${escapeHtml(o)}</button>`).join("");
+          html += `<div class="choice-card" style="margin:8px 0;padding:10px 12px;background:var(--bg-elev);border:1px solid var(--accent);border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12.5px;font-weight:600;color:var(--accent);">${escapeHtml(q)}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">${btnsHtml}</div>
+            <div style="display:flex;gap:6px;margin-top:2px;">
+              <input type="text" placeholder="Ou écris ta propre réponse..." onkeydown="if(event.key==='Enter'){event.preventDefault();submitCustomChoice(this);}" style="flex:1;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:12px;outline:none;" />
+              <button type="button" onclick="submitCustomChoice(this.previousElementSibling)" style="background:var(--accent);color:var(--accent-fg);border:none;border-radius:6px;padding:5px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">Envoyer</button>
+            </div>
+          </div>`;
+          i++;
           continue;
         }
 
@@ -1021,7 +1179,123 @@
       autoScroll = dist < 48;
     });
 
-    function appendMessage(role, content) {
+    let pendingAttachments = [];
+    function renderAttachStrip() {
+      const strip = document.getElementById("attachStrip");
+      if (!strip) return;
+      if (pendingAttachments.length === 0) {
+        strip.style.display = "none";
+        strip.innerHTML = "";
+        return;
+      }
+      strip.style.display = "flex";
+      strip.innerHTML = "";
+      pendingAttachments.forEach((att, idx) => {
+        const chip = document.createElement("div");
+        chip.style.cssText = "display:inline-flex;align-items:center;gap:6px;background:var(--bg-card);border:1px solid var(--border-strong);border-radius:6px;padding:3px 8px;font-size:11px;max-width:220px;";
+        let preview = "";
+        if (att.type === "image" && att.data_url) {
+          preview = `<img src="${att.data_url}" style="width:20px;height:20px;object-fit:cover;border-radius:3px;" />`;
+        } else if (att.type === "video") {
+          preview = `<span>🎬</span>`;
+        } else if (att.type === "audio") {
+          preview = `<span>🎵</span>`;
+        } else if (att.type === "file") {
+          preview = `<span>📄</span>`;
+        } else {
+          preview = `<span>🔗</span>`;
+        }
+        const label = att.name || att.url || att.type;
+        chip.innerHTML = `${preview}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</span><button type="button" onclick="removeAttachment(${idx})" style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;padding:0 2px;">×</button>`;
+        strip.appendChild(chip);
+      });
+    }
+
+    function removeAttachment(idx) {
+      pendingAttachments.splice(idx, 1);
+      renderAttachStrip();
+    }
+
+    function isTextFile(file) {
+      const m = (file.type || "").toLowerCase();
+      if (m.startsWith("text/") || m === "application/json" || m === "application/xml" || m === "application/javascript") return true;
+      return /\.(txt|md|go|c|cpp|h|hpp|py|js|ts|tsx|jsx|json|yaml|yml|toml|xml|csv|log|ps1|sh|bat|sql|html|css|rs|java|ini|conf|env)$/i.test(file.name || "");
+    }
+
+    function handleMediaFiles(fileList) {
+      if (!fileList) return;
+      Array.from(fileList).forEach(file => {
+        const mime = file.type || "";
+        if (isTextFile(file)) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            let txt = typeof reader.result === "string" ? reader.result : "";
+            if (txt.length > 64000) txt = txt.slice(0, 64000) + "\n...[tronqué]";
+            pendingAttachments.push({
+              type: "file",
+              name: file.name,
+              mime: mime || "text/plain",
+              size: file.size,
+              extracted_text: txt
+            });
+            renderAttachStrip();
+          };
+          reader.readAsText(file);
+          return;
+        }
+        let kind = "image";
+        if (mime.startsWith("video/")) kind = "video";
+        else if (mime.startsWith("audio/")) kind = "audio";
+        const reader = new FileReader();
+        reader.onload = () => {
+          pendingAttachments.push({
+            type: kind,
+            name: file.name,
+            mime: mime || kind,
+            size: file.size,
+            data_url: typeof reader.result === "string" ? reader.result : ""
+          });
+          renderAttachStrip();
+        };
+        if (kind === "image" || file.size <= 12 * 1024 * 1024) {
+          reader.readAsDataURL(file);
+        } else {
+          pendingAttachments.push({
+            type: kind,
+            name: file.name,
+            mime: mime || kind,
+            size: file.size,
+            data_url: URL.createObjectURL(file)
+          });
+          renderAttachStrip();
+        }
+      });
+      const fi = document.getElementById("mediaFileInput");
+      if (fi) fi.value = "";
+    }
+
+    async function promptAttachURL() {
+      const u = window.prompt("URL à joindre (http:// ou https://) :");
+      if (!u || !u.trim()) return;
+      const url = u.trim();
+      const att = { type: "url", url, name: url, extracted_text: "" };
+      try {
+        const res = await fetch("/v1/fetch-url", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ url })
+        });
+        if (res.ok) {
+          const d = await res.json();
+          if (d.title) att.name = d.title;
+          if (d.text) att.extracted_text = d.text;
+        }
+      } catch {}
+      pendingAttachments.push(att);
+      renderAttachStrip();
+    }
+
+    function appendMessage(role, content, attachments) {
       const w = document.getElementById("welcome");
       if (w) w.remove();
       const feed = chatFeedEl;
@@ -1030,7 +1304,52 @@
       wrap.dataset.raw = content;
       wrap.innerHTML = `<div class="msg-meta"><span>${role === "user" ? "Vous" : "Anubis"}</span><span class="m-stat"></span><button class="copy-btn" onclick="copyMessage(this)">Copier</button></div><div class="msg-bubble"></div>`;
       const bubble = wrap.querySelector(".msg-bubble");
-      bubble.textContent = content;
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        const mediaBox = document.createElement("div");
+        mediaBox.style.cssText = "display:flex;flex-direction:column;gap:8px;margin-bottom:8px;";
+        attachments.forEach(att => {
+          if (att.type === "image" && att.data_url) {
+            const img = document.createElement("img");
+            img.src = att.data_url;
+            img.alt = att.name || "image";
+            img.style.cssText = "max-width:280px;max-height:220px;border-radius:8px;border:1px solid var(--border);";
+            mediaBox.appendChild(img);
+          } else if (att.type === "video" && att.data_url) {
+            const vid = document.createElement("video");
+            vid.src = att.data_url;
+            vid.controls = true;
+            vid.style.cssText = "max-width:320px;max-height:220px;border-radius:8px;";
+            mediaBox.appendChild(vid);
+          } else if (att.type === "audio" && att.data_url) {
+            const aud = document.createElement("audio");
+            aud.src = att.data_url;
+            aud.controls = true;
+            aud.style.cssText = "width:280px;";
+            mediaBox.appendChild(aud);
+          } else if (att.type === "file") {
+            const tag = document.createElement("div");
+            tag.textContent = "📄 " + (att.name || "fichier");
+            tag.style.cssText = "display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-soft);background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:3px 8px;width:fit-content;";
+            mediaBox.appendChild(tag);
+          } else if (att.type === "url" && att.url) {
+            const a = document.createElement("a");
+            a.href = att.url;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = "🔗 " + (att.name || att.url);
+            a.style.cssText = "font-size:12px;color:var(--accent);text-decoration:underline;";
+            mediaBox.appendChild(a);
+          }
+        });
+        bubble.appendChild(mediaBox);
+      }
+      const txtDiv = document.createElement("div");
+      if (role === "assistant" && content) {
+        txtDiv.innerHTML = renderAssistant(content);
+      } else {
+        txtDiv.textContent = content;
+      }
+      bubble.appendChild(txtDiv);
       feed.appendChild(wrap);
       if (autoScroll) feed.scrollTop = feed.scrollHeight;
       return { wrap, bubble, stat: wrap.querySelector(".m-stat") };
@@ -1044,10 +1363,32 @@
       document.getElementById("sseDot").className = "brand-dot " + (active ? "busy" : "ok");
     }
 
+    let pendingCodeFencePrefix = "";
+    function getOpenCodeFenceLang(md) {
+      if (!md) return null;
+      const lines = md.split("\n");
+      let openLang = null;
+      for (const ln of lines) {
+        const m = ln.match(/^\s*```([^\s`]*)/);
+        if (m) {
+          openLang = (openLang === null) ? (m[1] || "") : null;
+        }
+      }
+      return openLang;
+    }
+
     function continueChat() {
       if (abortCtrl) return;
       const input = document.getElementById("promptInput");
-      input.value = "Continue exactement là où tu t'es arrêté, sans répéter le début.";
+      const lastBot = [...messages].reverse().find(m => m.role === "assistant");
+      const openLang = getOpenCodeFenceLang(lastBot ? lastBot.content : "");
+      if (openLang !== null) {
+        pendingCodeFencePrefix = "```" + openLang + "\n";
+        input.value = `Continue exactement là où tu t'es arrêté (dans le bloc de code ${openLang || ""} déjà ouvert), sans répéter le début.`;
+      } else {
+        pendingCodeFencePrefix = "";
+        input.value = "Continue exactement là où tu t'es arrêté, sans répéter le début.";
+      }
       sendChat();
     }
 
@@ -1058,6 +1399,7 @@
 
     function clearChat() {
       stopChat();
+      currentChatId = "";
       messages = [];
       document.getElementById("chatFeed").innerHTML = `<div id="welcome" class="welcome"><h2>Anubis</h2><p>Nouvelle conversation prête.</p></div>`;
       document.getElementById("liveNote").textContent = "Prêt";
@@ -1069,20 +1411,30 @@
     async function sendChat() {
       const input = document.getElementById("promptInput");
       const text = input.value.trim();
-      if (!text || abortCtrl) return;
+      if ((!text && pendingAttachments.length === 0) || abortCtrl) return;
       input.value = "";
-      pushHistory(text);
+      if (text) pushHistory(text);
+
+      const atts = pendingAttachments.slice();
+      pendingAttachments = [];
+      renderAttachStrip();
 
       autoScroll = true;
-      messages.push({ role: "user", content: text });
-      appendMessage("user", text);
+      const userMsg = { role: "user", content: text || "(Pièce jointe)" };
+      if (atts.length > 0) userMsg.attachments = atts;
+      messages.push(userMsg);
+      appendMessage("user", userMsg.content, atts);
+      saveCurrentChat(true);
       const bot = appendMessage("assistant", "");
 
       abortCtrl = new AbortController();
       setGenerating(true);
 
       const t0 = performance.now();
-      let tFirst = 0, tokenCount = 0, fullReply = "", aborted = false, speechBuf = "";
+      let tFirst = 0, tSampleStart = 0, tokenCount = 0, fullReply = "", aborted = false, speechBuf = "";
+      const activeFencePrefix = pendingCodeFencePrefix;
+      pendingCodeFencePrefix = "";
+      let fenceChecked = false;
       if (voiceEnabled) stopVoice();
       const isAgent = document.getElementById("agentToggle").checked;
       document.getElementById("liveNote").textContent = "Prefill...";
@@ -1098,6 +1450,7 @@
             stream: true,
             enable_thinking: document.getElementById("thinkToggle").checked,
             agent_mode: isAgent,
+            clarify_mode: document.getElementById("clarifyToggle")?.checked || false,
             messages
           })
         });
@@ -1125,7 +1478,19 @@
                   setMascotState(isAgent ? "agent" : "generating", isAgent ? "AGENT" : "ACTIF");
                 }
                 tokenCount++;
+                if (tokenCount === 4) {
+                  tSampleStart = now;
+                }
                 fullReply += piece;
+                if (!fenceChecked && activeFencePrefix) {
+                  const trimmed = fullReply.trimStart();
+                  if (trimmed.length >= 3) {
+                    fenceChecked = true;
+                    if (!trimmed.startsWith("```")) {
+                      fullReply = activeFencePrefix + fullReply.replace(/^\n+/, "");
+                    }
+                  }
+                }
                 bot.wrap.dataset.raw = fullReply;
                 bot.bubble.innerHTML = renderAssistant(fullReply);
 
@@ -1141,8 +1506,9 @@
                 }
 
                 const ttftMs = tFirst - t0;
-                const decSec = Math.max(0.001, (now - tFirst) / 1000);
-                const tokS = tokenCount > 1 ? (tokenCount - 1) / decSec : 0;
+                const tokS = (tokenCount >= 5 && tSampleStart > 0)
+                  ? (tokenCount - 4) / Math.max(0.01, (now - tSampleStart) / 1000)
+                  : 0;
                 document.getElementById("m_toks").textContent = `${tokS.toFixed(1)} tok/s`;
                 document.getElementById("m_ttft").textContent = `${ttftMs.toFixed(0)} ms`;
                 updateSpark(tokS);
@@ -1165,13 +1531,18 @@
           setMascotState("error", "ERREUR");
         }
       } finally {
-        if (fullReply) messages.push({ role: "assistant", content: fullReply });
+        if (fullReply) {
+          messages.push({ role: "assistant", content: fullReply });
+          saveCurrentChat(true);
+        }
         if (voiceEnabled && speakChatReplies && !aborted && speechBuf.trim()) {
           speakText(speechBuf);
           speechBuf = "";
         }
         if (!aborted && tokenCount > 0) {
-          const avg = tokenCount > 1 ? (tokenCount - 1) / Math.max(0.001, (performance.now() - tFirst) / 1000) : 0;
+          const avg = (tokenCount >= 5 && tSampleStart > 0)
+            ? (tokenCount - 4) / Math.max(0.01, (performance.now() - tSampleStart) / 1000)
+            : 0;
           document.getElementById("liveNote").innerHTML = `<b>${avg.toFixed(1)} tok/s</b> · ${tokenCount} toks`;
           if (!window.speechSynthesis?.speaking) setMascotState("idle", "VEILLE");
         }
@@ -1213,6 +1584,7 @@
     });
 
     // === PRESETS, PARAMÈTRES, LOGS, TELEMETRY ===
+    const BUILTIN_PRESETS = new Set(["code_go", "cyber_audit", "deep_reason", "silent_draft", "anubis_voice"]);
     let presetsCache = [];
     async function loadPresets() {
       const res = await fetch("/v1/presets");
@@ -1224,11 +1596,59 @@
       presetsCache.forEach(p => {
         const btn = document.createElement("button");
         btn.className = "preset-item" + (p.id === activePreset ? " active" : "");
-        btn.innerHTML = `<div><div class="title">${p.name}</div><div class="sub">K=${p.active_experts_top_k} · ${p.thermal.power_profile}</div></div><span class="preset-badge">${p.id === activePreset ? "ACTIF" : p.expert_vram_budget_mb + "M"}</span>`;
+        const isCustom = !BUILTIN_PRESETS.has(p.id);
+        const delBtn = isCustom ? `<button type="button" title="Supprimer" onclick="event.stopPropagation(); deleteCustomPreset('${p.id}')" style="background:rgba(248,113,113,0.12); color:#f87171; border:1px solid rgba(248,113,113,0.35); border-radius:4px; width:20px; height:20px; display:inline-flex; align-items:center; justify-content:center; font-size:13px; line-height:1; cursor:pointer; padding:0;">×</button>` : "";
+        btn.innerHTML = `<div><div class="title">${escapeHtml(p.name)}</div><div class="sub">K=${p.active_experts_top_k} · ${escapeHtml(p.thermal.power_profile)}</div></div><div style="display:flex;align-items:center;gap:6px;"><span class="preset-badge">${p.id === activePreset ? "ACTIF" : p.expert_vram_budget_mb + "M"}</span>${delBtn}</div>`;
         btn.onclick = () => activatePreset(p.id);
         el.appendChild(btn);
       });
       syncSettingsFields();
+    }
+
+    function openCustomPresetModal() {
+      document.getElementById("cpError").style.display = "none";
+      document.getElementById("customPresetModal").style.display = "flex";
+      document.getElementById("cpName").focus();
+    }
+    function closeCustomPresetModal() {
+      document.getElementById("customPresetModal").style.display = "none";
+    }
+    async function createCustomPreset() {
+      const errEl = document.getElementById("cpError");
+      const payload = {
+        name: document.getElementById("cpName").value.trim(),
+        system_prompt: document.getElementById("cpSysPrompt").value.trim(),
+        temperature: parseFloat(document.getElementById("cpTemp").value),
+        top_p: parseFloat(document.getElementById("cpTopP").value),
+        repeat_penalty: parseFloat(document.getElementById("cpRep").value),
+        max_cpu_threads: parseInt(document.getElementById("cpThreads").value, 10),
+        max_output_tokens: parseInt(document.getElementById("cpMaxTok").value, 10),
+        max_context_tokens: 12288,
+        power_profile: document.getElementById("cpProfile").value
+      };
+      const res = await fetch("/v1/presets/create", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errEl.textContent = data.error || "Erreur création preset";
+        errEl.style.display = "block";
+        return;
+      }
+      closeCustomPresetModal();
+      document.getElementById("cpName").value = "";
+      document.getElementById("cpSysPrompt").value = "";
+      await activatePreset(data.preset.id);
+    }
+    async function deleteCustomPreset(id) {
+      await fetch("/v1/presets/delete", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({preset_id: id})
+      });
+      await loadPresets();
     }
 
     function updateSliderLabel(inputId, labelId, decimals) {
@@ -1303,12 +1723,32 @@
           <div class="hw-row" style="margin-top:6px;"><span class="hw-k">Sites / RSS &amp; YouTube</span><span class="hw-v" id="netSourcesStatus"></span></div>
           <textarea id="netSourcesInput" rows="4" placeholder="1 par ligne : URL RSS (https://korben.info/feed) ou chaîne YouTube (@Micode ou URL)" style="width:100%; background:var(--bg-elev); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 7px; font-family:var(--mono); font-size:10.5px; resize:vertical;"></textarea>
           <button class="btn btn-subtle" style="margin-top:4px; align-self:flex-end;" onclick="saveNetSources()">Enregistrer sites</button>
+        </div>
+        <div class="hw-card">
+          <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); margin-bottom:4px;">Connexions API Externes (Cloud)</div>
+          <div id="providersList" style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px;"></div>
+          <select id="provKind" onchange="onProvKindChange()" style="width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11px;">
+            <option value="mistral">Mistral AI</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="custom">Custom (OpenAI-compat)</option>
+          </select>
+          <input id="provName" type="text" placeholder="Nom (ex: Mistral Large)" style="width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:11px;" />
+          <input id="provURL" type="text" placeholder="Base URL" value="https://api.mistral.ai/v1" style="width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-family:var(--mono);font-size:10.5px;" />
+          <input id="provModel" type="text" placeholder="Modèle (ex: mistral-large-latest)" value="mistral-large-latest" style="width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-family:var(--mono);font-size:10.5px;" />
+          <input id="provKey" type="password" placeholder="Clé API (Bearer)..." style="width:100%;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-family:var(--mono);font-size:10.5px;" />
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+            <span id="provNote" style="font-size:10.5px;color:var(--text-muted);"></span>
+            <button type="button" class="btn btn-subtle" onclick="saveProvider()">Ajouter API</button>
+          </div>
         </div>`;
       populateVoiceSelect();
       syncVoiceTuneUI();
       const chk = document.getElementById("chkSpeakChat");
       if (chk) chk.checked = speakChatReplies;
       syncNetAccessUI();
+      renderProvidersUI();
     }
 
     function renderAgentTrace() {
@@ -1367,7 +1807,7 @@
       refreshLogs();
     }
 
-    async function activatePreset(id) {
+    async function activatePreset(id, keepChat = false) {
       const changed = activePreset && id !== activePreset;
       const res = await fetch("/v1/presets/activate", {
         method: "POST",
@@ -1376,7 +1816,7 @@
       });
       const out = await res.json();
       document.getElementById("presetSwitchMs").textContent = `${out.switch_ms?.toFixed(1)} ms`;
-      if (changed) {
+      if (changed && !keepChat) {
         clearChat();
       }
       await loadPresets();
@@ -1823,6 +2263,259 @@
     }
 
     loadPresets();
+    let currentChatId = "";
+    let savedChatsCache = [];
+    function renderSavedChats() {
+      const el = document.getElementById("savedChatsList");
+      if (!el) return;
+      const q = (document.getElementById("chatSearch")?.value || "").trim().toLowerCase();
+      el.innerHTML = "";
+      const list = savedChatsCache.filter(c => !q || (c.title || "").toLowerCase().includes(q));
+      if (list.length === 0) {
+        el.innerHTML = `<div style="font-size:11px;color:var(--text-muted);padding:6px;">Aucune discussion.</div>`;
+        return;
+      }
+      list.forEach(c => {
+        const row = document.createElement("div");
+        const active = c.id === currentChatId;
+        row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px;padding:6px 8px;border-radius:7px;background:${active ? "var(--accent-soft)" : "transparent"};border:1px solid ${active ? "var(--accent)" : "transparent"};cursor:pointer;`;
+        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</span><button type="button" title="Supprimer" onclick="event.stopPropagation(); deleteSavedChat('${c.id}')" style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;padding:0 3px;">×</button>`;
+        row.onclick = () => loadSavedChat(c.id);
+        el.appendChild(row);
+      });
+    }
+
+    async function loadSavedChats() {
+      try {
+        const res = await fetch("/v1/chats");
+        const data = await res.json();
+        savedChatsCache = data.chats || [];
+        renderSavedChats();
+      } catch {}
+    }
+
+    async function saveCurrentChat(silent) {
+      if (!messages || messages.length === 0) return;
+      try {
+        const res = await fetch("/v1/chats/save", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ id: currentChatId, preset_id: activePreset, messages })
+        });
+        const data = await res.json();
+        if (data.id) currentChatId = data.id;
+        await loadSavedChats();
+      } catch {}
+    }
+
+    async function loadSavedChat(id) {
+      if (abortCtrl) return;
+      try {
+        const res = await fetch("/v1/chats/load", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ id })
+        });
+        if (!res.ok) return;
+        const sc = await res.json();
+        currentChatId = sc.id;
+        messages = sc.messages || [];
+        chatFeedEl.innerHTML = "";
+        messages.forEach(m => appendMessage(m.role, m.content, m.attachments));
+        renderSavedChats();
+        if (sc.preset_id && sc.preset_id !== activePreset) {
+          await activatePreset(sc.preset_id, true);
+        }
+      } catch {}
+    }
+
+    async function deleteSavedChat(id) {
+      await fetch("/v1/chats/delete", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ id })
+      });
+      if (currentChatId === id) currentChatId = "";
+      await loadSavedChats();
+    }
+
+    async function loadAgentDir() {
+      try {
+        const res = await fetch("/v1/agent/dir");
+        const data = await res.json();
+        const el = document.getElementById("agentDirInput");
+        if (el && data.dir) el.value = data.dir;
+      } catch {}
+    }
+
+    async function applyAgentDir() {
+      const el = document.getElementById("agentDirInput");
+      if (!el) return;
+      const res = await fetch("/v1/agent/dir", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ dir: el.value.trim() })
+      });
+      const data = await res.json();
+      if (data.dir) el.value = data.dir;
+    }
+
+    async function runQuickBench() {
+      const btn = document.getElementById("btnQuickBench");
+      const out = document.getElementById("quickBenchOut");
+      if (!btn || !out) return;
+      btn.disabled = true;
+      out.textContent = "Bench en cours (96 tokens)...";
+      try {
+        const res = await fetch("/v1/bench/quick", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok) {
+          out.textContent = "Erreur: " + (d.error || res.status);
+        } else {
+          out.textContent = `${d.preset}: ${Number(d.tok_per_s).toFixed(1)} tok/s · TTFT ${Number(d.ttft_ms).toFixed(0)} ms · Sillage ${d.sillage_ops} ops`;
+        }
+      } catch (e) {
+        out.textContent = "Erreur: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function submitChoiceReply(btn) {
+      if (abortCtrl) return;
+      const val = btn.dataset.choice || btn.textContent.trim();
+      if (!val) return;
+      document.getElementById("promptInput").value = val;
+      sendChat();
+    }
+
+    function submitCustomChoice(inp) {
+      if (abortCtrl || !inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      inp.value = "";
+      document.getElementById("promptInput").value = val;
+      sendChat();
+    }
+
+    // Rend les lignes de tableaux dans les réponses cliquables pour lancer l'action correspondante
+    chatFeedEl.addEventListener("click", (e) => {
+      const tr = e.target.closest(".msg.assistant .md-table-wrap tbody tr");
+      if (!tr || abortCtrl) return;
+      const cells = Array.from(tr.querySelectorAll("td")).map(td => td.textContent.trim()).filter(Boolean);
+      if (cells.length === 0) return;
+      const promptText = cells.length >= 2 && /^\d+$/.test(cells[0])
+        ? `Exécute le point ${cells[0]} : ${cells[1]}`
+        : `Exécute cette action : ${cells.join(" — ")}`;
+      const input = document.getElementById("promptInput");
+      if (e.shiftKey) {
+        input.value = promptText;
+        input.focus();
+      } else {
+        input.value = promptText;
+        sendChat();
+      }
+    });
+
+    let providersCache = [];
+    let activeProviderId = "local";
+
+    function onProvKindChange() {
+      const k = document.getElementById("provKind")?.value || "mistral";
+      const defaults = {
+        mistral:    ["https://api.mistral.ai/v1", "mistral-large-latest"],
+        openrouter: ["https://openrouter.ai/api/v1", "anthropic/claude-3.5-sonnet"],
+        gemini:     ["https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"],
+        openai:     ["https://api.openai.com/v1", "gpt-4o"],
+        custom:     ["", ""]
+      };
+      const [u, m] = defaults[k] || ["", ""];
+      const uEl = document.getElementById("provURL");
+      const mEl = document.getElementById("provModel");
+      if (uEl && u) uEl.value = u;
+      if (mEl && m) mEl.value = m;
+    }
+
+    function renderProvidersUI() {
+      const sel = document.getElementById("engineSelect");
+      if (sel) {
+        sel.innerHTML = `<option value="local">Local (GGUF)</option>`;
+        providersCache.forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = `API: ${p.name}`;
+          sel.appendChild(opt);
+        });
+        sel.value = activeProviderId || "local";
+      }
+      const list = document.getElementById("providersList");
+      if (!list) return;
+      list.innerHTML = "";
+      providersCache.forEach(p => {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:5px;background:var(--bg-elev);border:1px solid " + (p.id === activeProviderId ? "var(--accent)" : "var(--border)") + ";font-size:11px;";
+        row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;" title="${escapeHtml(p.base_url)} · ${escapeHtml(p.model)}">${escapeHtml(p.name)} <span style="color:var(--text-muted)">(${escapeHtml(p.key_mask || "no key")})</span></span>
+          <button type="button" onclick="activateProvider('${p.id}')" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:10px;cursor:pointer;">${p.id === activeProviderId ? "Actif" : "Utiliser"}</button>
+          <button type="button" onclick="deleteProvider('${p.id}')" style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;">×</button>`;
+        list.appendChild(row);
+      });
+    }
+
+    async function loadProviders() {
+      try {
+        const res = await fetch("/v1/providers");
+        const data = await res.json();
+        activeProviderId = data.active || "local";
+        providersCache = data.providers || [];
+        renderProvidersUI();
+      } catch {}
+    }
+
+    async function saveProvider() {
+      const note = document.getElementById("provNote");
+      const payload = {
+        kind: document.getElementById("provKind").value,
+        name: document.getElementById("provName").value.trim() || document.getElementById("provKind").value,
+        base_url: document.getElementById("provURL").value.trim(),
+        model: document.getElementById("provModel").value.trim(),
+        api_key: document.getElementById("provKey").value.trim()
+      };
+      const res = await fetch("/v1/providers/save", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        if (note) note.textContent = d.error || "Erreur";
+        return;
+      }
+      document.getElementById("provKey").value = "";
+      if (note) { note.textContent = "Enregistré"; setTimeout(() => note.textContent = "", 2000); }
+      await loadProviders();
+    }
+
+    async function activateProvider(id) {
+      await fetch("/v1/providers/activate", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ id })
+      });
+      await loadProviders();
+    }
+
+    async function deleteProvider(id) {
+      await fetch("/v1/providers/delete", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ id })
+      });
+      await loadProviders();
+    }
+
+    loadSavedChats();
+    loadProviders();
+    loadAgentDir();
     connectTelemetry();
     refreshLogs();
     syncWidgetBtn();

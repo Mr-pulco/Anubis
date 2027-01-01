@@ -1,7 +1,11 @@
 package presets
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -25,20 +29,65 @@ func buildExpertRange(layers, expertsPerLayer uint32, offset uint32, count int) 
 
 // Manager gère le catalogue des CalibrationPreset et la bascule atomique (Section 6).
 type Manager struct {
-	mu      sync.RWMutex
-	presets map[string]engine.CalibrationPreset
-	active  string
+	mu          sync.RWMutex
+	presets     map[string]engine.CalibrationPreset
+	builtins    map[string]bool
+	active      string
+	storagePath string
 }
 
 func NewManager() *Manager {
 	m := &Manager{
-		presets: make(map[string]engine.CalibrationPreset),
+		presets:  make(map[string]engine.CalibrationPreset),
+		builtins: make(map[string]bool),
 	}
 	for _, p := range DefaultPresets() {
 		m.presets[p.ID] = p
+		m.builtins[p.ID] = true
 	}
 	m.active = "code_go"
 	return m
+}
+
+// LoadCustom configure le fichier JSON de persistance des presets custom et les charge.
+func (m *Manager) LoadCustom(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.storagePath = path
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var list []engine.CalibrationPreset
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	for _, p := range list {
+		if p.ID != "" && !m.builtins[p.ID] {
+			m.presets[p.ID] = p
+		}
+	}
+	return nil
+}
+
+func (m *Manager) saveCustomLocked() {
+	if m.storagePath == "" {
+		return
+	}
+	var list []engine.CalibrationPreset
+	for id, p := range m.presets {
+		if !m.builtins[id] {
+			list = append(list, p)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	_ = os.MkdirAll(filepath.Dir(m.storagePath), 0o755)
+	if data, err := json.MarshalIndent(list, "", "  "); err == nil {
+		_ = os.WriteFile(m.storagePath, data, 0o644)
+	}
 }
 
 // DefaultPresets retourne les profils calibrés prêts à l'emploi pour RTX 3050 (4 Go) + Ryzen 9.
@@ -97,10 +146,10 @@ func DefaultPresets() []engine.CalibrationPreset {
 			MaxKVContextTokens: 16384,
 			ExpertVRAMBudgetMB: 1350,
 			Sampling: engine.SamplingConfig{
-				Temperature:   0.20,
+				Temperature:   0.15,
 				TopP:          0.92,
 				TopK:          40,
-				RepeatPenalty: 1.10,
+				RepeatPenalty: 1.08,
 			},
 			ToolsAndGrammar: engine.ToolsAndGrammarConfig{
 				AllowedTools: []string{"list_dir", "read_file", "grep"},
@@ -139,7 +188,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			MaxKVContextTokens: 12288,
 			ExpertVRAMBudgetMB: 1600,
 			Sampling: engine.SamplingConfig{
-				Temperature:   0.35,
+				Temperature:   0.25,
 				TopP:          0.95,
 				TopK:          50,
 				RepeatPenalty: 1.05,
@@ -160,7 +209,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"démontre", "preuve", "complexité", "architecture"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "turbo",
-				MaxCPUThreads:      8,
+				MaxCPUThreads:      7,
 				MaxGPUTempC:        87,
 				MaxCPUTempC:        94,
 				PrefetchThrottleMs: 0,
@@ -177,8 +226,8 @@ func DefaultPresets() []engine.CalibrationPreset {
 			MaxKVContextTokens: 20480,
 			ExpertVRAMBudgetMB: 1000,
 			Sampling: engine.SamplingConfig{
-				Temperature:   0.50,
-				TopP:          0.88,
+				Temperature:   0.35,
+				TopP:          0.92,
 				TopK:          40,
 				RepeatPenalty: 1.04,
 			},
@@ -198,7 +247,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"rédige", "résume", "synthèse", "rapport", "histoire"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "silent",
-				MaxCPUThreads:      6,
+				MaxCPUThreads:      7,
 				MaxGPUTempC:        78,
 				MaxCPUTempC:        84,
 				PrefetchThrottleMs: 25,
@@ -260,12 +309,21 @@ func (m *Manager) List() []engine.CalibrationPreset {
 			seen[id] = true
 		}
 	}
+	var custom []engine.CalibrationPreset
 	for id, p := range m.presets {
 		if !seen[id] {
-			out = append(out, p)
+			custom = append(custom, p)
 		}
 	}
+	sort.Slice(custom, func(i, j int) bool { return custom[i].ID < custom[j].ID })
+	out = append(out, custom...)
 	return out
+}
+
+func (m *Manager) IsBuiltin(id string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.builtins[id]
 }
 
 func (m *Manager) Get(id string) (engine.CalibrationPreset, bool) {
@@ -333,7 +391,144 @@ func (m *Manager) UpdateActive(patch PresetPatch) (engine.CalibrationPreset, err
 		p.MaxKVContextTokens = *patch.MaxContextTokens
 	}
 	m.presets[m.active] = p
+	if !m.builtins[m.active] {
+		m.saveCustomLocked()
+	}
 	return p, nil
+}
+
+// CustomPresetRequest définit les paramètres pour créer un preset utilisateur.
+type CustomPresetRequest struct {
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Description      string  `json:"description"`
+	SystemPrompt     string  `json:"system_prompt"`
+	Temperature      float32 `json:"temperature"`
+	TopP             float32 `json:"top_p"`
+	RepeatPenalty    float32 `json:"repeat_penalty"`
+	MaxOutputTokens  int     `json:"max_output_tokens"`
+	MaxCPUThreads    int     `json:"max_cpu_threads"`
+	MaxContextTokens int     `json:"max_context_tokens"`
+	PowerProfile     string  `json:"power_profile"`
+}
+
+func sanitizePresetID(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else if r == ' ' {
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "_-")
+}
+
+func (m *Manager) CreateCustom(req CustomPresetRequest) (engine.CalibrationPreset, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return engine.CalibrationPreset{}, fmt.Errorf("nom du preset requis")
+	}
+	id := sanitizePresetID(req.ID)
+	if id == "" {
+		id = sanitizePresetID(name)
+	}
+	if id == "" {
+		return engine.CalibrationPreset{}, fmt.Errorf("identifiant de preset invalide")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.builtins[id] {
+		return engine.CalibrationPreset{}, fmt.Errorf("impossible d'écraser le preset intégré %q", id)
+	}
+	if req.Temperature < 0 {
+		req.Temperature = 0.20
+	}
+	if req.TopP <= 0 || req.TopP > 1 {
+		req.TopP = 0.92
+	}
+	if req.RepeatPenalty < 1 {
+		req.RepeatPenalty = 1.05
+	}
+	if req.MaxOutputTokens <= 0 {
+		req.MaxOutputTokens = 4096
+	}
+	if req.MaxCPUThreads <= 0 {
+		req.MaxCPUThreads = 7
+	}
+	if req.MaxContextTokens < 1024 {
+		req.MaxContextTokens = 12288
+	}
+	profile := strings.TrimSpace(req.PowerProfile)
+	if profile == "" {
+		profile = "balanced"
+	}
+	desc := strings.TrimSpace(req.Description)
+	if desc == "" {
+		desc = "Preset personnalisé"
+	}
+
+	p := engine.CalibrationPreset{
+		ID:                 id,
+		Name:               name,
+		Description:        desc,
+		SystemPrompt:       req.SystemPrompt,
+		PreheatProfile:     id,
+		PinnedExperts:      buildExpertRange(40, 8, 0, 96),
+		ActiveExpertsTopK:  2,
+		MaxKVContextTokens: req.MaxContextTokens,
+		ExpertVRAMBudgetMB: 1400,
+		Sampling: engine.SamplingConfig{
+			Temperature:   req.Temperature,
+			TopP:          req.TopP,
+			TopK:          40,
+			RepeatPenalty: req.RepeatPenalty,
+		},
+		ToolsAndGrammar: engine.ToolsAndGrammarConfig{
+			AllowedTools: []string{"list_dir", "read_file", "write_file", "grep", "run_command"},
+		},
+		Thinking: engine.ThinkingPolicy{
+			ThinkingBudgetTokens: 1024,
+			MaxOutputTokens:      req.MaxOutputTokens,
+		},
+		Compactor: engine.CompactorPolicy{
+			MaxContextTokens: req.MaxContextTokens,
+			RecentTurnsKeep:  6,
+			EnableDoublePass: true,
+			RAGPartitionID:   id,
+			BM25K1:           1.5,
+			BM25B:            0.75,
+			ChunkSizeTokens:  512,
+		},
+		Thermal: engine.ThermalPolicy{
+			PowerProfile:       profile,
+			MaxCPUThreads:      req.MaxCPUThreads,
+			MaxGPUTempC:        85,
+			MaxCPUTempC:        92,
+			PrefetchThrottleMs: 10,
+		},
+	}
+	m.presets[id] = p
+	m.saveCustomLocked()
+	return p, nil
+}
+
+func (m *Manager) DeleteCustom(id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.builtins[id] {
+		return "", fmt.Errorf("impossible de supprimer le preset intégré %q", id)
+	}
+	if _, ok := m.presets[id]; !ok {
+		return "", fmt.Errorf("preset %q introuvable", id)
+	}
+	delete(m.presets, id)
+	if m.active == id {
+		m.active = "code_go"
+	}
+	m.saveCustomLocked()
+	return m.active, nil
 }
 
 // ResolveFreeTextExperts détermine une liste d'experts MoE à préchauffer à partir d'un texte libre

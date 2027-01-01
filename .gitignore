@@ -20,3 +20,6 @@ build/
 # Environnement local
 .env
 *.log
+ANUBIS_OVERVIEW.md
+_backup_sillage_v1/
+Anubis.bat

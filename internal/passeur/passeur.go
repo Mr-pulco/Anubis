@@ -33,6 +33,7 @@ type Config struct {
 	VRAMBudgetMB       uint32
 	CPUThreads         uint32
 	UseCUDA            bool
+	DirectIO           bool
 	Flags              engine.FeatureFlags
 }
 
@@ -158,6 +159,18 @@ func New(cfg Config, tok *balance.Tokenizer) (*Passeur, error) {
 				nCtx := cfg.ContextSize
 				if nCtx == 0 {
 					nCtx = 12288
+				}
+				useDirect, modBytes, availRAM := ShouldUseDirectIO(cfg.ModelPath, cfg.DirectIO)
+				if cfg.DirectIO {
+					bridge.SetLoadMode(4) // LLAMA_LOAD_MODE_DIRECT_IO explicite (--direct-io)
+					log.Printf("[DirectIO] Mode NVMe non-bufferisé activé (modèle=%.2f Go, RAM libre=%.2f Go)",
+						float64(modBytes)/(1024*1024*1024), float64(availRAM)/(1024*1024*1024))
+				} else {
+					bridge.SetLoadMode(0) // LLAMA_LOAD_MODE_NONE (optimal 32+ tok/s)
+					if useDirect {
+						log.Printf("[DirectIO] Modèle (%.2f Go) > 80%% RAM libre (%.2f Go) — passe --direct-io pour forcer NO_BUFFERING",
+							float64(modBytes)/(1024*1024*1024), float64(availRAM)/(1024*1024*1024))
+					}
 				}
 				log.Printf("[Passeur] Chargement du modèle GGUF : %s (n_gpu_layers=%d, n_ctx=%d, threads=%d)",
 					cfg.ModelPath, cfg.NGPULayers, nCtx, cfg.CPUThreads)
@@ -782,9 +795,9 @@ func (p *Passeur) generateWithLlamaOnThread(
 			return GenerateResult{}, err
 		}
 
-		// Speculative decoding optimal MTP + ngram-mod (n_max=2)
+		// Speculative decoding haute-confiance (5-gram -> 2 tokens max)
 		batchIn := []int32{curTok}
-		if draft := balance.PromptLookupSpeculate(history, 3, 2); len(draft) > 0 {
+		if draft := balance.PromptLookupSpeculate(history, 5, 2); len(draft) > 0 {
 			batchIn = append(batchIn, draft...)
 			p.specProposed.Add(uint64(len(draft)))
 		}
@@ -871,6 +884,8 @@ func (p *Passeur) generateWithLlamaOnThread(
 	if decodeDur > 0 && generated > 0 {
 		tokPerS = float64(generated) / decodeDur
 	}
+	log.Printf("[Passeur][Perf] gen=%d dur=%.2fs speed=%.1f tok/s spec_prop=%d spec_acc=%d",
+		generated, decodeDur, tokPerS, p.specProposed.Load(), p.specAccepted.Load())
 
 	return GenerateResult{
 		Text:          outBuf.String(),
