@@ -188,7 +188,7 @@ func runServe(args []string) {
 		}
 	}
 
-	if *autoCal && *modelPath != "" {
+	if *autoCal && *modelPath != "" && !deferLocalLoad {
 		explicit := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 		snap := tel.Snapshot()
@@ -234,7 +234,7 @@ func runServe(args []string) {
 	pm := presets.NewManager()
 	_ = pm.LoadCustom(filepath.Join(*dataDir, "custom_presets.json"))
 	activePreset := pm.Active()
-	if flags.EnablePreheat && !flags.MVPMode {
+	if flags.EnablePreheat && !flags.MVPMode && !deferLocalLoad {
 		promoted, dur, _ := pas.Preheat(activePreset.PinnedExperts, activePreset.ExpertVRAMBudgetMB)
 		log.Printf("[Passeur] Préchauffage initial '%s': %d experts promus en %s",
 			activePreset.ID, promoted, dur.Round(time.Microsecond))
