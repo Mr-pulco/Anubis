@@ -67,6 +67,17 @@ typedef struct {
     void*       buft;
 } llama_model_tensor_buft_override;
 
+typedef struct {
+    int32_t tag; /* 0 = INT */
+    char    key[128];
+    union {
+        int64_t val_i64;
+        double  val_f64;
+        bool    val_bool;
+        char    val_str[128];
+    };
+} llama_model_kv_override;
+
 /* Layout binaire EXACT de struct llama_model_params (llama.cpp b13800) */
 typedef struct {
     void*        devices;
@@ -244,6 +255,7 @@ typedef struct {
     double sum_nll;
     uint64_t nll_count;
     llama_model_tensor_buft_override cmoe_overrides[3];
+    llama_model_kv_override kv_overrides[2];
     llama_batch spec_batch;
     int spec_batch_ready;
 
@@ -456,6 +468,12 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     mparams.use_extra_bufts = true;
     mparams.load_mtp = true;
 
+    memset(g_llama.kv_overrides, 0, sizeof(g_llama.kv_overrides));
+    g_llama.kv_overrides[0].tag = 0; /* LLAMA_KV_OVERRIDE_TYPE_INT */
+    snprintf(g_llama.kv_overrides[0].key, sizeof(g_llama.kv_overrides[0].key), "qwen4exp.expert_used_count");
+    g_llama.kv_overrides[0].val_i64 = 6;
+    mparams.kv_overrides = g_llama.kv_overrides;
+
     void* cpu_buft = NULL;
     HMODULE hBase = GetModuleHandleA("ggml-base.dll");
     if (hBase) {
@@ -465,9 +483,10 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     }
 
     if (n_gpu_layers < 0 && cpu_buft != NULL) {
-        g_llama.cmoe_overrides[0].pattern = "\\.ffn_(up|down|gate)_exps\\.";
+        /* Optimal RTX 3050 4 Go : blk.0 experts en VRAM CUDA0 (~450 Mo), blk.1..40 sur CPU */
+        g_llama.cmoe_overrides[0].pattern = "blk\\.([1-9]|[1-9][0-9])\\.ffn_(up|down|gate)_exps\\.";
         g_llama.cmoe_overrides[0].buft    = cpu_buft;
-        g_llama.cmoe_overrides[1].pattern = "\\.ffn_.*_exps\\.";
+        g_llama.cmoe_overrides[1].pattern = "blk\\.([1-9]|[1-9][0-9])\\.ffn_.*_exps\\.";
         g_llama.cmoe_overrides[1].buft    = cpu_buft;
         g_llama.cmoe_overrides[2].pattern = NULL;
         g_llama.cmoe_overrides[2].buft    = NULL;
