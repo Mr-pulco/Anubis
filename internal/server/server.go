@@ -144,6 +144,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/chats", s.handleListChats)
 	s.mux.HandleFunc("POST /v1/chats/save", s.handleSaveChat)
 	s.mux.HandleFunc("POST /v1/chats/load", s.handleLoadChat)
+	s.mux.HandleFunc("POST /v1/chats/rename", s.handleRenameChat)
 	s.mux.HandleFunc("POST /v1/chats/delete", s.handleDeleteChat)
 	s.mux.HandleFunc("POST /v1/bench/quick", s.handleQuickBench)
 	s.mux.HandleFunc("POST /v1/fetch-url", s.handleFetchURL)
@@ -1457,10 +1458,11 @@ func (s *Server) chatsDir() string {
 
 type savedChat struct {
 	ID        string            `json:"id"`
-	Title     string            `json:"title"`
-	PresetID  string            `json:"preset_id"`
-	UpdatedAt string            `json:"updated_at"`
-	Messages  []balance.Message `json:"messages"`
+	Title       string            `json:"title"`
+	CustomTitle bool              `json:"custom_title,omitempty"`
+	PresetID    string            `json:"preset_id"`
+	UpdatedAt   string            `json:"updated_at"`
+	Messages    []balance.Message `json:"messages"`
 }
 
 func sanitizeChatID(raw string) string {
@@ -1589,13 +1591,23 @@ func (s *Server) handleSaveChat(w http.ResponseWriter, r *http.Request) {
 		id = fmt.Sprintf("chat_%d", time.Now().Unix())
 	}
 	sc.ID = id
+	path := filepath.Join(s.chatsDir(), id+".json")
+	if strings.TrimSpace(sc.Title) == "" {
+		if rawPrev, err := os.ReadFile(path); err == nil {
+			var prev savedChat
+			if json.Unmarshal(rawPrev, &prev) == nil && prev.CustomTitle && strings.TrimSpace(prev.Title) != "" {
+				sc.Title = prev.Title
+				sc.CustomTitle = true
+			}
+		}
+	}
 	if strings.TrimSpace(sc.Title) == "" {
 		sc.Title = deriveChatTitle(sc.Messages, id)
 	}
 	sc.UpdatedAt = time.Now().Format(time.RFC3339)
 	_ = os.MkdirAll(s.chatsDir(), 0o755)
 	data, _ := json.MarshalIndent(sc, "", "  ")
-	if err := os.WriteFile(filepath.Join(s.chatsDir(), id+".json"), data, 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1626,6 +1638,43 @@ func (s *Server) handleLoadChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sc)
+}
+
+func (s *Server) handleRenameChat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	id := sanitizeChatID(body.ID)
+	title := strings.TrimSpace(body.Title)
+	if id == "" || title == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id et title requis"})
+		return
+	}
+	path := filepath.Join(s.chatsDir(), id+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "conversation introuvable"})
+		return
+	}
+	var sc savedChat
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	sc.Title = title
+	sc.CustomTitle = true
+	sc.UpdatedAt = time.Now().Format(time.RFC3339)
+	data, _ := json.MarshalIndent(sc, "", "  ")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": sc.ID, "title": sc.Title, "updated_at": sc.UpdatedAt})
 }
 
 func (s *Server) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
