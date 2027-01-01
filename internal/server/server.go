@@ -45,6 +45,8 @@ type Server struct {
 	agentRunner *agent.Runner
 	companion   *companion.Tracker
 	news        *companion.NewsFetcher
+	ragIdx      *balance.SillageRAGIndex
+	ragEnabled  bool
 	widget      *widgetProc
 	listenAddr  string
 	startedAt   time.Time
@@ -69,6 +71,13 @@ func New(
 	}
 	nf := companion.NewNewsFetcher()
 	nf.SetStorePath(".anubis_data/news_sources.json")
+	ragIdx := balance.NewSillageRAGIndex(64, 4)
+	ragEnabled := false
+	if err := ragIdx.Load(filepath.Join(".anubis_data", "rag_index.json")); err == nil {
+		if n, _ := ragIdx.Stats(); n > 0 {
+			ragEnabled = true
+		}
+	}
 	apiPM := presets.NewManager()
 	_ = apiPM.LoadCustom(filepath.Join(".anubis_data", "custom_presets_api.json"))
 	s := &Server{
@@ -83,6 +92,8 @@ func New(
 		telemetry: tel,
 		companion: companion.NewTracker(),
 		news:      nf,
+		ragIdx:    ragIdx,
+		ragEnabled: ragEnabled,
 		widget:    newWidgetProc(),
 		startedAt: time.Now(),
 		flags:     flags,
@@ -157,6 +168,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/models/local/switch", s.handleSwitchLocalModel)
 	s.mux.HandleFunc("GET /v1/hardware/autocalibrate", s.handleAutoCalibrate)
 	s.mux.HandleFunc("POST /v1/hardware/autocalibrate/apply", s.handleApplyAutoCalibrate)
+	s.mux.HandleFunc("GET /v1/agent/files", s.handleAgentFiles)
+	s.mux.HandleFunc("GET /v1/rag/status", s.handleRAGStatus)
+	s.mux.HandleFunc("POST /v1/rag/index", s.handleRAGIndex)
+	s.mux.HandleFunc("POST /v1/rag/toggle", s.handleRAGToggle)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -185,15 +200,42 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
+	items := []map[string]any{
+		{
+			"id":       s.modelName,
+			"object":   "model",
+			"owned_by": "anubis-local",
+		},
+	}
+	curPath := ""
+	if s.passeur != nil {
+		curPath = s.passeur.ModelPath()
+	}
+	for _, m := range scanLocalGGUFModels(curPath) {
+		if m.Name == s.modelName {
+			continue
+		}
+		items = append(items, map[string]any{
+			"id":       m.Name,
+			"object":   "model",
+			"owned_by": "anubis-gguf",
+			"path":     m.Path,
+		})
+	}
+	if s.providers != nil {
+		for _, p := range s.providers.List() {
+			items = append(items, map[string]any{
+				"id":       "api:" + p.ID,
+				"object":   "model",
+				"owned_by": p.Kind,
+				"model":    p.Model,
+				"name":     p.Name,
+			})
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data": []map[string]any{
-			{
-				"id":       s.modelName,
-				"object":   "model",
-				"owned_by": "anubis",
-			},
-		},
+		"data":   items,
 	})
 }
 
@@ -259,6 +301,27 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		extraSys += "\n[MODE CLARIFICATION]\nSi la demande de l'utilisateur manque de précision ou comporte plusieurs options possibles, pose d'abord 1 à 3 questions courtes avec des propositions cliquables au format exact :\n[CHOIX: Ta question ? | Option 1 | Option 2 | Option 3]\nAttends sa réponse avant d'agir.\n"
 	}
 	lastUserMsg := req.Messages[len(req.Messages)-1].Content
+	// Résolution des mentions @fichier dans le dernier message utilisateur
+	if s.agentRunner != nil && strings.Contains(lastUserMsg, "@") {
+		if injected := resolveAtMentions(s.agentRunner.WorkDir(), lastUserMsg); injected != "" {
+			req.Messages[len(req.Messages)-1].Content += injected
+		}
+	}
+	// Injection RAG Codebase Sillage si index actif
+	if s.ragEnabled && s.ragIdx != nil && lastUserMsg != "" {
+		if hits := s.ragIdx.Search(lastUserMsg, 4); len(hits) > 0 {
+			var rb strings.Builder
+			for _, h := range hits {
+				if h.Score < 0.15 {
+					continue
+				}
+				rb.WriteString("\n" + h.Text + "\n")
+			}
+			if rb.Len() > 0 {
+				extraSys += "\n\n[RAG CODEBASE SILLAGE — Extraits pertinents]" + rb.String()
+			}
+		}
+	}
 	// Enrichissement des pièces jointes (URL web extraite en direct + métadonnées image/vidéo/audio)
 	for mi := range req.Messages {
 		if len(req.Messages[mi].Attachments) == 0 {
@@ -314,6 +377,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	sysContent := preset.SystemPrompt + extraSys
 	if s.providers != nil {
+		if reqModel := strings.TrimSpace(req.Model); reqModel != "" && reqModel != "anubis" && reqModel != s.modelName {
+			targetID := strings.TrimPrefix(reqModel, "api:")
+			if extProv, ok := s.providers.Get(targetID); ok {
+				s.proxyExternalChat(w, r, extProv, preset, req, sysContent)
+				return
+			}
+			for _, p := range s.providers.List() {
+				if strings.EqualFold(p.Model, reqModel) || strings.EqualFold(p.Name, reqModel) {
+					if extProv, ok := s.providers.Get(p.ID); ok {
+						s.proxyExternalChat(w, r, extProv, preset, req, sysContent)
+						return
+					}
+				}
+			}
+		}
 		if extProv, useExt := s.providers.Active(); useExt {
 			s.proxyExternalChat(w, r, extProv, preset, req, sysContent)
 			return
@@ -2484,6 +2562,142 @@ func (s *Server) handleApplyAutoCalibrate(w http.ResponseWriter, _ *http.Request
 	}
 	log.Printf("[AutoCalibrate] Appliqué: %s", cal.Summary)
 	writeJSON(w, http.StatusOK, map[string]any{"calibration": cal, "preset": p})
+}
+
+var mentionFileRe = regexp.MustCompile(`(?:^|\s)@([A-Za-z0-9_./\\-]+\.[A-Za-z0-9_]+)`)
+
+func resolveAtMentions(workDir, text string) string {
+	if workDir == "" {
+		return ""
+	}
+	absWork, err := filepath.Abs(workDir)
+	if err != nil {
+		return ""
+	}
+	matches := mentionFileRe.FindAllStringSubmatch(text, 6)
+	if len(matches) == 0 {
+		return ""
+	}
+	seen := make(map[string]bool)
+	var out strings.Builder
+	for _, m := range matches {
+		rel := filepath.FromSlash(strings.TrimSpace(m[1]))
+		if rel == "" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		full := filepath.Clean(filepath.Join(absWork, rel))
+		if !strings.HasPrefix(strings.ToLower(full), strings.ToLower(absWork)) {
+			continue
+		}
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() || info.Size() > 128*1024 {
+			continue
+		}
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			continue
+		}
+		content := string(raw)
+		if len(content) > 12000 {
+			content = content[:12000] + "\n... (tronqué à 12 Ko)"
+		}
+		out.WriteString(fmt.Sprintf("\n\n[Fichier @%s]\n```\n%s\n```", filepath.ToSlash(rel), content))
+	}
+	return out.String()
+}
+
+func (s *Server) handleAgentFiles(w http.ResponseWriter, r *http.Request) {
+	if s.agentRunner == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"files": []string{}})
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	root := s.agentRunner.WorkDir()
+	var files []string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == ".git" || name == "node_modules" || name == ".anubis_data" || strings.HasPrefix(name, "_backup") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		low := strings.ToLower(name)
+		if strings.HasSuffix(low, ".exe") || strings.HasSuffix(low, ".dll") || strings.HasSuffix(low, ".gguf") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if q == "" || strings.Contains(strings.ToLower(relSlash), q) {
+			files = append(files, relSlash)
+		}
+		if len(files) >= 30 {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+}
+
+func (s *Server) handleRAGStatus(w http.ResponseWriter, _ *http.Request) {
+	chunks, root := 0, ""
+	if s.ragIdx != nil {
+		chunks, root = s.ragIdx.Stats()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": s.ragEnabled,
+		"chunks":  chunks,
+		"root":    root,
+	})
+}
+
+func (s *Server) handleRAGIndex(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Dir string `json:"dir"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	dir := strings.TrimSpace(body.Dir)
+	if dir == "" && s.agentRunner != nil {
+		dir = s.agentRunner.WorkDir()
+	}
+	if dir == "" {
+		dir = "."
+	}
+	files, chunks, err := s.ragIdx.IndexDirectory(dir)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = s.ragIdx.Save(filepath.Join(".anubis_data", "rag_index.json"))
+	s.ragEnabled = chunks > 0
+	_, root := s.ragIdx.Stats()
+	log.Printf("[RAG][Sillage] Indexé %s : %d fichiers, %d chunks", root, files, chunks)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": s.ragEnabled,
+		"files":   files,
+		"chunks":  chunks,
+		"root":    root,
+	})
+}
+
+func (s *Server) handleRAGToggle(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide"})
+		return
+	}
+	s.ragEnabled = body.Enabled
+	chunks, root := s.ragIdx.Stats()
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.ragEnabled, "chunks": chunks, "root": root})
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.

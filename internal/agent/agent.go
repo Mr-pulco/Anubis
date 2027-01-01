@@ -32,6 +32,7 @@ type PendingApproval struct {
 	ID      string `json:"id"`
 	Tool    string `json:"tool"`
 	Summary string `json:"summary"`
+	Diff    string `json:"diff,omitempty"`
 	ch      chan bool
 }
 
@@ -92,6 +93,9 @@ func (r *Runner) SetWorkDir(dir string) error {
 // NeedsApproval indique si un appel d'outil nécessite l'autorisation explicite de l'utilisateur.
 func (r *Runner) NeedsApproval(tc ToolCall) bool {
 	name := strings.ToLower(strings.TrimSpace(tc.Name))
+	if name == "git_status" || name == "git_diff" {
+		return false
+	}
 	if name == "write_file" || name == "run_command" {
 		return true
 	}
@@ -102,14 +106,76 @@ func (r *Runner) NeedsApproval(tc ToolCall) bool {
 	return true
 }
 
+func buildWriteDiff(oldText, newText string) string {
+	oldLines := strings.Split(strings.ReplaceAll(oldText, "\r\n", "\n"), "\n")
+	newLines := strings.Split(strings.ReplaceAll(newText, "\r\n", "\n"), "\n")
+	if oldText == "" {
+		var b strings.Builder
+		b.WriteString("+++ nouveau fichier\n")
+		for i, l := range newLines {
+			if i >= 40 {
+				fmt.Fprintf(&b, "... (+%d lignes)\n", len(newLines)-i)
+				break
+			}
+			b.WriteString("+ " + l + "\n")
+		}
+		return b.String()
+	}
+	oldSet := make(map[string]int, len(oldLines))
+	for _, l := range oldLines {
+		oldSet[l]++
+	}
+	newSet := make(map[string]int, len(newLines))
+	for _, l := range newLines {
+		newSet[l]++
+	}
+	var b strings.Builder
+	shown := 0
+	for _, l := range oldLines {
+		if newSet[l] == 0 {
+			b.WriteString("- " + l + "\n")
+			shown++
+		} else {
+			newSet[l]--
+		}
+		if shown >= 35 {
+			break
+		}
+	}
+	for _, l := range newLines {
+		if oldSet[l] == 0 {
+			b.WriteString("+ " + l + "\n")
+			shown++
+		} else {
+			oldSet[l]--
+		}
+		if shown >= 70 {
+			b.WriteString("... (diff tronqué)\n")
+			break
+		}
+	}
+	if shown == 0 {
+		return "(aucun changement de ligne)"
+	}
+	return b.String()
+}
+
 // RequestApproval met l'action en attente et bloque jusqu'à décision de l'utilisateur (ou timeout/annulation).
 func (r *Runner) RequestApproval(ctx context.Context, tc ToolCall) bool {
 	summary := tc.Name
+	diffStr := ""
 	switch strings.ToLower(strings.TrimSpace(tc.Name)) {
 	case "run_command":
 		summary = "Exécuter commande : " + argStr(tc.Arguments, "command")
 	case "write_file":
-		summary = "Écrire fichier : " + argStr(tc.Arguments, "path")
+		rel := argStr(tc.Arguments, "path")
+		summary = "Écrire fichier : " + rel
+		targetPath := rel
+		if !filepath.IsAbs(targetPath) {
+			targetPath = filepath.Join(r.WorkDir(), rel)
+		}
+		oldBytes, _ := os.ReadFile(filepath.Clean(targetPath))
+		diffStr = buildWriteDiff(string(oldBytes), argStr(tc.Arguments, "content"))
 	default:
 		b, _ := json.Marshal(tc.Arguments)
 		summary = tc.Name + " " + string(b)
@@ -122,6 +188,7 @@ func (r *Runner) RequestApproval(ctx context.Context, tc ToolCall) bool {
 		ID:      id,
 		Tool:    tc.Name,
 		Summary: summary,
+		Diff:    diffStr,
 		ch:      make(chan bool, 1),
 	}
 	r.pending[id] = pa
@@ -167,7 +234,7 @@ func (r *Runner) ListPending() []PendingApproval {
 	defer r.mu.Unlock()
 	out := make([]PendingApproval, 0, len(r.pending))
 	for _, p := range r.pending {
-		out = append(out, PendingApproval{ID: p.ID, Tool: p.Tool, Summary: p.Summary})
+		out = append(out, PendingApproval{ID: p.ID, Tool: p.Tool, Summary: p.Summary, Diff: p.Diff})
 	}
 	return out
 }
@@ -178,7 +245,7 @@ func (r *Runner) SystemInstructions(allowedTools []string) string {
 }
 
 func activeTools(allowedTools []string, allowExec bool) []string {
-	all := []string{"list_dir", "read_file", "grep", "write_file"}
+	all := []string{"list_dir", "read_file", "grep", "write_file", "git_status", "git_diff"}
 	if allowExec {
 		all = append(all, "run_command")
 	}
@@ -278,6 +345,30 @@ func (r *Runner) OpenAITools(allowedTools []string, allowExec bool) []map[string
 				},
 			},
 		},
+		"git_status": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "git_status",
+				"description": "Affiche le statut git courant (git status --short -b) du workspace.",
+				"parameters": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{},
+				},
+			},
+		},
+		"git_diff": {
+			"type": "function",
+			"function": map[string]any{
+				"name":        "git_diff",
+				"description": "Affiche le diff git (git diff) du workspace ou d'un fichier.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path": map[string]any{"type": "string", "description": "Chemin relatif optionnel"},
+					},
+				},
+			},
+		},
 	}
 	out := make([]map[string]any, 0, len(active))
 	for _, name := range active {
@@ -303,6 +394,8 @@ func (r *Runner) SystemInstructionsWithExec(allowedTools []string, allowExec boo
 	b.WriteString("- read_file: {\"path\":\"fichier.go\", \"start_line\":1, \"end_line\":120}\n")
 	b.WriteString("- grep: {\"pattern\":\"mot\", \"path\":\".\"}\n")
 	b.WriteString("- write_file: {\"path\":\"fichier.txt\", \"content\":\"...\"}\n")
+	b.WriteString("- git_status: {}\n")
+	b.WriteString("- git_diff: {\"path\":\"\"}\n")
 	if allowExec {
 		b.WriteString("- run_command: {\"command\":\"New-Item -ItemType Directory -Path ...\"}\n")
 	}
@@ -525,6 +618,42 @@ func (r *Runner) ExecuteApproved(ctx context.Context, tc ToolCall, allowedTools 
 			return "Erreur: " + err.Error()
 		}
 		return fmt.Sprintf("OK: écrit %d octets dans %s", len(content), p)
+
+	case "git_status":
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, "git", "status", "--short", "-b")
+		cmd.Dir = r.WorkDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil && len(out) == 0 {
+			return "Erreur git_status: " + err.Error()
+		}
+		if len(out) == 0 {
+			return "(working tree clean)"
+		}
+		return string(out)
+
+	case "git_diff":
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		args := []string{"diff"}
+		if rel := strings.TrimSpace(argStr(tc.Arguments, "path")); rel != "" {
+			args = append(args, "--", rel)
+		}
+		cmd := exec.CommandContext(cctx, "git", args...)
+		cmd.Dir = r.WorkDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil && len(out) == 0 {
+			return "Erreur git_diff: " + err.Error()
+		}
+		s := string(out)
+		if s == "" {
+			return "(aucun diff)"
+		}
+		if len(s) > 12000 {
+			return s[:12000] + "\n... (diff tronqué à 12 Ko)"
+		}
+		return s
 
 	case "grep":
 		pat := argStr(tc.Arguments, "pattern")

@@ -635,9 +635,20 @@
 
         <div class="composer-area">
           <div class="composer">
+            <div id="agentApprovalBar" style="display:none; background:var(--bg-card); border:1px solid var(--accent); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:11.5px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <strong id="aprSummary" style="font-family:var(--mono); color:var(--text);">Action Agent</strong>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                  <button type="button" onclick="resolveAgentApproval(false)" style="background:rgba(239,68,68,0.15); color:#fca5a5; border:1px solid rgba(239,68,68,0.4); border-radius:5px; padding:3px 9px; font-size:11px; cursor:pointer;">Refuser</button>
+                  <button type="button" onclick="resolveAgentApproval(true)" style="background:var(--accent); color:var(--accent-fg); border:none; border-radius:5px; padding:3px 10px; font-size:11px; font-weight:600; cursor:pointer;">Autoriser</button>
+                </div>
+              </div>
+              <pre id="aprDiff" style="display:none; margin:6px 0 0; padding:6px 8px; max-height:170px; overflow:auto; background:var(--bg-code); border:1px solid var(--border); border-radius:6px; font-family:var(--mono); font-size:11px; line-height:1.4;"></pre>
+            </div>
+            <div id="atSuggestBox" style="display:none; max-height:160px; overflow-y:auto; background:var(--bg-elev); border:1px solid var(--border-strong); border-radius:8px; margin-bottom:6px; padding:4px;"></div>
             <div id="attachStrip" style="display:none; flex-wrap:wrap; gap:6px; margin-bottom:8px;"></div>
             <input id="mediaFileInput" type="file" accept="image/*,video/*,audio/*,.txt,.md,.go,.c,.cpp,.h,.hpp,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.toml,.xml,.csv,.log,.ps1,.sh,.bat,.sql,.html,.css,.rs,.java,.ini,.conf,.env" multiple style="display:none;" onchange="handleMediaFiles(this.files)" />
-            <textarea id="promptInput" rows="2" placeholder="Message..."></textarea>
+            <textarea id="promptInput" rows="2" placeholder="Message... (@fichier pour joindre du workspace)"></textarea>
             <div class="composer-bar">
               <div class="composer-left" style="flex-wrap:wrap; gap:10px;">
                 <button type="button" class="btn btn-subtle" style="padding:4px 9px;font-size:11.5px;" onclick="document.getElementById('mediaFileInput').click()" title="Joindre fichier texte, code, image, vidéo ou audio">+ Fichier</button>
@@ -804,6 +815,14 @@
                 <input id="agentDirInput" type="text" style="flex:1;min-width:0;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:11px;font-family:var(--mono);" />
                 <button type="button" onclick="applyAgentDir()" style="background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;padding:4px 8px;font-size:10px;cursor:pointer;">OK</button>
               </div>
+            </div>
+            <div class="hw-card" style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span class="hw-k">RAG Codebase (Sillage)</span>
+                <label class="toggle" style="font-size:10.5px;"><input type="checkbox" id="chkRagEnabled" onchange="toggleRAG(this.checked)" /> Actif</label>
+              </div>
+              <div id="ragStatusText" style="font-size:10.5px;color:var(--text-muted);font-family:var(--mono);margin-bottom:6px;">Non indexé</div>
+              <button type="button" id="btnIndexRag" onclick="indexRAGWorkspace()" style="width:100%;background:var(--bg-card);color:var(--text);border:1px solid var(--border-strong);border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;">Indexer le Workspace</button>
             </div>
             <div class="panel-head" style="margin-bottom:0;">
               <span>Trace Agent (<span id="agentCount">0</span>)</span>
@@ -3008,10 +3027,130 @@
       URL.revokeObjectURL(a.href);
     }
 
+    let currentPendingId = "";
+    async function pollAgentApprovals() {
+      if (!abortCtrl && !document.getElementById("agentToggle")?.checked) return;
+      try {
+        const res = await fetch("/v1/agent/pending");
+        const d = await res.json();
+        const list = d.pending || [];
+        const bar = document.getElementById("agentApprovalBar");
+        if (!bar) return;
+        if (list.length === 0) {
+          currentPendingId = "";
+          bar.style.display = "none";
+          return;
+        }
+        const item = list[0];
+        currentPendingId = item.id;
+        document.getElementById("aprSummary").textContent = item.summary || item.tool;
+        const diffEl = document.getElementById("aprDiff");
+        if (item.diff) {
+          diffEl.innerHTML = item.diff.split("\n").map(line => {
+            if (line.startsWith("+")) return `<span style="color:#4ade80;">${escapeHtml(line)}</span>`;
+            if (line.startsWith("-")) return `<span style="color:#f87171;">${escapeHtml(line)}</span>`;
+            return escapeHtml(line);
+          }).join("\n");
+          diffEl.style.display = "block";
+        } else {
+          diffEl.style.display = "none";
+        }
+        bar.style.display = "block";
+      } catch {}
+    }
+
+    async function resolveAgentApproval(allow) {
+      if (!currentPendingId) return;
+      const id = currentPendingId;
+      currentPendingId = "";
+      document.getElementById("agentApprovalBar").style.display = "none";
+      await fetch("/v1/agent/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, allow })
+      });
+    }
+    setInterval(pollAgentApprovals, 900);
+
+    const promptInputEl = document.getElementById("promptInput");
+    promptInputEl.addEventListener("input", async () => {
+      const box = document.getElementById("atSuggestBox");
+      if (!box) return;
+      const pos = promptInputEl.selectionStart || 0;
+      const before = promptInputEl.value.slice(0, pos);
+      const m = before.match(/(?:^|\s)@([^\s]*)$/);
+      if (!m) { box.style.display = "none"; return; }
+      try {
+        const res = await fetch("/v1/agent/files?q=" + encodeURIComponent(m[1]));
+        const d = await res.json();
+        const files = d.files || [];
+        if (files.length === 0) { box.style.display = "none"; return; }
+        box.innerHTML = "";
+        files.slice(0, 12).forEach(f => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "@" + f;
+          btn.style.cssText = "display:block;width:100%;text-align:left;background:transparent;color:var(--text);border:none;border-radius:4px;padding:4px 8px;font-family:var(--mono);font-size:11px;cursor:pointer;";
+          btn.onmouseover = () => btn.style.background = "var(--bg-hover)";
+          btn.onmouseout = () => btn.style.background = "transparent";
+          btn.onclick = () => {
+            const start = pos - m[1].length - 1;
+            promptInputEl.value = promptInputEl.value.slice(0, start) + "@" + f + " " + promptInputEl.value.slice(pos);
+            box.style.display = "none";
+            promptInputEl.focus();
+          };
+          box.appendChild(btn);
+        });
+        box.style.display = "block";
+      } catch { box.style.display = "none"; }
+    });
+
+    async function loadRAGStatus() {
+      try {
+        const res = await fetch("/v1/rag/status");
+        const d = await res.json();
+        const chk = document.getElementById("chkRagEnabled");
+        const txt = document.getElementById("ragStatusText");
+        if (chk) chk.checked = !!d.enabled;
+        if (txt) txt.textContent = d.chunks > 0 ? `${d.chunks} chunks · ${d.root || "."}` : "Non indexé";
+      } catch {}
+    }
+
+    async function indexRAGWorkspace() {
+      const btn = document.getElementById("btnIndexRag");
+      const txt = document.getElementById("ragStatusText");
+      if (btn) { btn.disabled = true; btn.textContent = "Indexation..."; }
+      try {
+        const dir = document.getElementById("agentDirInput")?.value.trim() || "";
+        const res = await fetch("/v1/rag/index", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dir })
+        });
+        const d = await res.json();
+        if (res.ok && txt) {
+          txt.textContent = `${d.files} fichiers · ${d.chunks} chunks`;
+          const chk = document.getElementById("chkRagEnabled");
+          if (chk) chk.checked = !!d.enabled;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Indexer le Workspace"; }
+      }
+    }
+
+    async function toggleRAG(enabled) {
+      await fetch("/v1/rag/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !!enabled })
+      });
+    }
+
     loadSavedChats();
     loadProviders();
     loadLocalModels();
     loadAgentDir();
+    loadRAGStatus();
     connectTelemetry();
     refreshLogs();
     syncWidgetBtn();

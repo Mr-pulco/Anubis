@@ -1,8 +1,14 @@
 package balance
 
 import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"sillage"
@@ -14,6 +20,7 @@ type SillageRAGIndex struct {
 	mu       sync.RWMutex
 	dim      int
 	subDim   int
+	root     string
 	codebook *sillage.CodebookLUT
 	docIDs   []string
 	texts    []string
@@ -131,4 +138,125 @@ func (idx *SillageRAGIndex) Search(query string, topK int) []RAGHit {
 		hits = hits[:topK]
 	}
 	return hits
+}
+
+func isRAGTextExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".go", ".c", ".h", ".cpp", ".hpp", ".rs", ".py", ".js", ".ts", ".tsx", ".jsx",
+		".html", ".css", ".json", ".yaml", ".yml", ".toml", ".md", ".txt", ".sql", ".sh", ".ps1", ".bat", ".def":
+		return true
+	}
+	return false
+}
+
+// IndexDirectory scanne un répertoire projet et indexe ses fichiers texte/code en chunks de 40 lignes.
+func (idx *SillageRAGIndex) IndexDirectory(root string) (int, int, error) {
+	absRoot, err := filepath.Abs(strings.TrimSpace(root))
+	if err != nil {
+		return 0, 0, err
+	}
+	var docIDs, texts []string
+	filesCount := 0
+	err = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == ".git" || name == "node_modules" || name == ".anubis_data" || strings.HasPrefix(name, "_backup") || name == "dist" || name == "build" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isRAGTextExt(filepath.Ext(name)) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() == 0 || info.Size() > 256*1024 {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(absRoot, p)
+		if err != nil {
+			rel = name
+		}
+		rel = filepath.ToSlash(rel)
+		lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+		filesCount++
+		const chunkLines = 40
+		const stepLines = 32
+		for start := 0; start < len(lines); start += stepLines {
+			end := start + chunkLines
+			if end > len(lines) {
+				end = len(lines)
+			}
+			body := strings.TrimSpace(strings.Join(lines[start:end], "\n"))
+			if body != "" {
+				docIDs = append(docIDs, fmt.Sprintf("%s:L%d-%d", rel, start+1, end))
+				texts = append(texts, fmt.Sprintf("[%s L%d-%d]\n%s", rel, start+1, end, body))
+			}
+			if end == len(lines) {
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	idx.Build(docIDs, texts)
+	idx.mu.Lock()
+	idx.root = absRoot
+	idx.mu.Unlock()
+	return filesCount, len(docIDs), nil
+}
+
+// Stats retourne le nombre de chunks indexés et le dossier source.
+func (idx *SillageRAGIndex) Stats() (int, string) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return len(idx.docIDs), idx.root
+}
+
+type ragSnapshot struct {
+	Root   string   `json:"root"`
+	DocIDs []string `json:"doc_ids"`
+	Texts  []string `json:"texts"`
+}
+
+// Save persiste l'index RAG sur disque.
+func (idx *SillageRAGIndex) Save(path string) error {
+	idx.mu.RLock()
+	snap := ragSnapshot{
+		Root:   idx.root,
+		DocIDs: append([]string(nil), idx.docIDs...),
+		Texts:  append([]string(nil), idx.texts...),
+	}
+	idx.mu.RUnlock()
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+// Load recharge l'index RAG depuis le disque et reconstruit le CodebookLUT.
+func (idx *SillageRAGIndex) Load(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var snap ragSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return err
+	}
+	idx.Build(snap.DocIDs, snap.Texts)
+	idx.mu.Lock()
+	idx.root = snap.Root
+	idx.mu.Unlock()
+	return nil
 }
