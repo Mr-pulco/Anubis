@@ -1,4 +1,4 @@
-#include "../include/mire.h"
+#include "mire.h"
 #include <math.h>
 #include <string.h>
 
@@ -72,7 +72,7 @@ int mire_eval(
         return ANUBIS_ERR_NO_BACKEND;
     }
 
-    /* Normalisation z-score par famille si STATIC et DYNAMIC coexistent (§2.1) */
+    /* Normalisation z-score par famille si STATIC et DYNAMIC coexistent */
     size_t n_stat = 0, n_dyn = 0;
     double sum_s = 0.0, sum_d = 0.0;
     for (size_t i = 0; i < num_balises; i++) {
@@ -115,7 +115,6 @@ int mire_eval(
         }
     }
 
-    /* Softmax restreint aux Balises valides */
     float probs[MIRE_MAX_STACK_BALISES];
     double sum_exp = 0.0;
     for (size_t i = 0; i < num_balises; i++) {
@@ -185,8 +184,6 @@ ANUBIS_API int32_t anubis_mire_eval(
         return ANUBIS_ERR_NO_BACKEND;
     }
     float threshold = (float)margin_threshold_milli / 1000.0f;
-    /* Voie rapide Niveau 2 : si lm_head slicing est disponible et aucune balise dynamique,
-     * calculer uniquement les N logits des Balises sans toucher au buffer complet. */
     uint32_t n = num_balises <= MIRE_MAX_STACK_BALISES ? num_balises : MIRE_MAX_STACK_BALISES;
     int has_dyn = 0;
     int32_t tok_ids[MIRE_MAX_STACK_BALISES];
@@ -199,7 +196,6 @@ ANUBIS_API int32_t anubis_mire_eval(
         tok_ids[i] = (int32_t)balises[i].token_id;
     }
     if (!has_dyn && n > 0 && anubis_llama_mire_score_tokens(tok_ids, n, sliced_scores) >= 0) {
-        /* Softmax direct sur les N scores slicés sans lecture du vocabulaire complet */
         float max_s = MIRE_NEG_INF;
         for (uint32_t i = 0; i < n; i++) {
             if (sliced_scores[i] > max_s) max_s = sliced_scores[i];

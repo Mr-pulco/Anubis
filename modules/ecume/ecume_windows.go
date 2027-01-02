@@ -1,6 +1,6 @@
 //go:build windows
 
-package mire
+package ecume
 
 import (
 	"fmt"
@@ -11,14 +11,14 @@ import (
 	"unsafe"
 )
 
-// NativeEcume appelle anubis_ecume_compact dans anubis_core.dll sans CGo.
-type NativeEcume struct {
+// NativeCompactor appelle anubis_ecume_compact dans anubis_core.dll sans CGo.
+type NativeCompactor struct {
 	dll         *syscall.LazyDLL
 	procCompact *syscall.LazyProc
 	loaded      bool
 }
 
-func NewNativeEcume(dllPath string) *NativeEcume {
+func NewNativeCompactor(dllPath string) *NativeCompactor {
 	if dllPath == "" {
 		if exe, err := os.Executable(); err == nil {
 			cand := filepath.Join(filepath.Dir(exe), "anubis_core.dll")
@@ -31,7 +31,7 @@ func NewNativeEcume(dllPath string) *NativeEcume {
 		}
 	}
 	dll := syscall.NewLazyDLL(dllPath)
-	e := &NativeEcume{
+	e := &NativeCompactor{
 		dll:         dll,
 		procCompact: dll.NewProc("anubis_ecume_compact"),
 	}
@@ -41,11 +41,11 @@ func NewNativeEcume(dllPath string) *NativeEcume {
 	return e
 }
 
-func (e *NativeEcume) IsLoaded() bool {
+func (e *NativeCompactor) IsLoaded() bool {
 	return e != nil && e.loaded
 }
 
-func (e *NativeEcume) Compact(queryTokens []uint32, spans [][]uint32, pinned []bool, tokenBudget uint32) ([]uint32, uint32, error) {
+func (e *NativeCompactor) Compact(queryTokens []uint32, spans [][]uint32, pinned []bool, tokenBudget uint32) ([]uint32, uint32, error) {
 	if e == nil || !e.loaded {
 		return nil, 0, ErrNoBackend
 	}

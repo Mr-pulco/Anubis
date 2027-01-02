@@ -1,6 +1,6 @@
 #include "../include/trame.h"
-#include "../include/ecume.h"
-#include "../include/mire.h"
+#include "ecume.h"
+#include "mire.h"
 #include <stdio.h>
 #include <string.h>
 

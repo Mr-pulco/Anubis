@@ -8,12 +8,11 @@ import (
 type BaliseKind uint32
 
 const (
-	StaticID    BaliseKind = 0 // Évaluée par slicing de lm_head ou masquage de logits (Niveau 1)
-	DynamicSpan BaliseKind = 1 // Évaluée via kv_span_dot (Niveau 3)
-	Fallback    BaliseKind = 2 // Balise explicite de sortie vers l'auto-régression
+	StaticID    BaliseKind = 0
+	DynamicSpan BaliseKind = 1
+	Fallback    BaliseKind = 2
 )
 
-// Balise correspond exactement au layout C de MireBalise (native/include/mire.h).
 type Balise struct {
 	ID      uint32
 	Kind    BaliseKind
@@ -22,7 +21,6 @@ type Balise struct {
 	End     uint32
 }
 
-// Result correspond exactement au layout C de MireResult (native/include/mire.h).
 type Result struct {
 	SelectedID         uint32
 	Top1Prob           float32
@@ -33,13 +31,11 @@ type Result struct {
 	_                  uint16
 }
 
-// FrameView représente la vue lecture seule post-prefill (côté Go pour tests / proxy).
 type FrameView struct {
 	Logits  []float32
 	KvEpoch uint64
 }
 
-// Engine évalue un ensemble de Balises en une seule passe avant sans génération de texte.
 type Engine interface {
 	Evaluate(balises []Balise, marginThreshold float32) (Result, error)
 }
@@ -50,7 +46,6 @@ var (
 	ErrNoBackend     = errors.New("mire: backend llama inactif ou logits indisponibles")
 )
 
-// EvalLogits implémente Mire Niveau 1 en pur Go (utile pour les tests et le mode proxy/dégradé).
 func EvalLogits(frame FrameView, balises []Balise, marginThreshold float32) (Result, error) {
 	var out Result
 	if len(balises) == 0 || len(frame.Logits) == 0 {

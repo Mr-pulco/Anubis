@@ -1,4 +1,4 @@
-#include "../include/ecume.h"
+#include "ecume.h"
 #include <math.h>
 #include <string.h>
 
@@ -24,7 +24,6 @@ static int span_contains_token(const TrameContextSpan* sp, uint32_t tok, uint32_
 }
 
 static void sort_scored_desc(EcumeScoredSpan* arr, size_t n) {
-    /* Tri par insertion décroissante (rapide et zéro allocation pour <= 1024 spans) */
     for (size_t i = 1; i < n; i++) {
         EcumeScoredSpan key = arr[i];
         size_t j = i;
@@ -57,7 +56,6 @@ int ecume_on_prefill_start(
     double   total_unpinned_len = 0.0;
     size_t   unpinned_count = 0;
 
-    /* 1. Protéger tous les segments pinned = 1 avant tout calcul BM25 */
     for (size_t i = 0; i < n; i++) {
         if (in->spans[i].pinned) {
             selected[i] = 1;
@@ -72,7 +70,6 @@ int ecume_on_prefill_start(
         double avgdl = total_unpinned_len / (double)unpinned_count;
         if (avgdl < 1.0) avgdl = 1.0;
 
-        /* Déduplication simple des termes de requête sur la stack */
         uint32_t qterms[ECUME_MAX_QUERY_TERMS];
         uint32_t qlen = 0;
         if (in->query_tokens && in->query_len > 0) {
@@ -87,16 +84,13 @@ int ecume_on_prefill_start(
             }
         }
 
-        /* Document frequency df(t) sur les spans non épinglés */
         uint32_t df[ECUME_MAX_QUERY_TERMS];
         for (uint32_t k = 0; k < qlen; k++) {
             uint32_t cnt = 0;
             for (size_t i = 0; i < n; i++) {
                 if (selected[i]) continue;
                 uint32_t tf = 0;
-                if (span_contains_token(&in->spans[i], qterms[k], &tf)) {
-                    cnt++;
-                }
+                if (span_contains_token(&in->spans[i], qterms[k], &tf)) cnt++;
             }
             df[k] = cnt;
         }
@@ -120,7 +114,6 @@ int ecume_on_prefill_start(
                 float denom = tf_f + k1 * (1.0f - b + b * (dl / (float)avgdl));
                 score += idf * ((tf_f * (k1 + 1.0f)) / (denom > 0.0f ? denom : 1.0f));
             }
-            /* Léger bonus de récence pour départager les égalités */
             score += 0.001f * ((float)i / (float)(n > 0 ? n : 1));
             cands[num_cands].idx = (uint32_t)i;
             cands[num_cands].score = score;
@@ -139,11 +132,8 @@ int ecume_on_prefill_start(
         }
     }
 
-    /* 3. Restitution strictement triée par ordre chronologique croissant */
     for (size_t i = 0; i < n; i++) {
-        if (selected[i]) {
-            out->keep_indices[out->num_kept++] = (uint32_t)i;
-        }
+        if (selected[i]) out->keep_indices[out->num_kept++] = (uint32_t)i;
     }
     out->resulting_tokens = used_tokens;
     return 0;
@@ -159,9 +149,7 @@ ANUBIS_API int32_t anubis_ecume_compact(
     uint32_t*               out_num_kept,
     uint32_t*               out_resulting_tokens
 ) {
-    if (!out_keep_indices || !out_num_kept || !out_resulting_tokens) {
-        return ANUBIS_ERR_INVALID_ARG;
-    }
+    if (!out_keep_indices || !out_num_kept || !out_resulting_tokens) return ANUBIS_ERR_INVALID_ARG;
     TramePrefillIn in = {
         .query_tokens = query_tokens,
         .query_len    = query_len,

@@ -15,7 +15,8 @@ import (
 
 	"anubis/internal/balance"
 	"anubis/internal/engine"
-	"anubis/internal/mire"
+	"ecume"
+	"mire"
 	"sillage"
 )
 
@@ -1166,9 +1167,9 @@ func (p *Passeur) PointStaticIntent(
 
 // CompactSpansWithEcume compacte des segments pré-tokenisés via le hook C Écume (anubis_ecume_compact).
 func (p *Passeur) CompactSpansWithEcume(queryTokens []int32, spans [][]int32, pinned []bool, tokenBudget uint32) ([]uint32, uint32, error) {
-	ec := mire.NewNativeEcume(p.cfg.DLLPath)
+	ec := ecume.NewNativeCompactor(p.cfg.DLLPath)
 	if !ec.IsLoaded() {
-		return nil, 0, mire.ErrNoBackend
+		return nil, 0, ecume.ErrNoBackend
 	}
 	q := make([]uint32, len(queryTokens))
 	for i, t := range queryTokens {

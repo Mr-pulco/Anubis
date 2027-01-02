@@ -1,0 +1,15 @@
+# Documentation locale
+SILLAGE_OVERVIEW.md
+
+# Binaires compilés
+*.exe
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+*.o
+*.obj
+
+# Archives baked
+*.sillage

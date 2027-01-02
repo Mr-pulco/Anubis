@@ -8,9 +8,9 @@ import (
 
 func TestEvalLogitsPointingValidated(t *testing.T) {
 	logits := make([]float32, 32)
-	logits[5] = 8.0  // BALISE_CODE
-	logits[10] = 2.0 // BALISE_WEB
-	logits[31] = 1.0 // BALISE_FALLBACK
+	logits[5] = 8.0
+	logits[10] = 2.0
+	logits[31] = 1.0
 
 	balises := []Balise{
 		{ID: 1, Kind: StaticID, TokenID: 5},
@@ -22,14 +22,8 @@ func TestEvalLogitsPointingValidated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if res.SelectedID != 1 {
-		t.Fatalf("expected SelectedID=1, got %d", res.SelectedID)
-	}
-	if res.TriggerAutoReg {
-		t.Fatalf("expected TriggerAutoReg=false, got true (margin=%.4f)", res.Margin)
-	}
-	if res.Margin < 0.90 {
-		t.Fatalf("expected strong margin >= 0.90, got %.4f", res.Margin)
+	if res.SelectedID != 1 || res.TriggerAutoReg || res.Margin < 0.90 {
+		t.Fatalf("unexpected res: %+v", res)
 	}
 }
 
@@ -46,18 +40,15 @@ func TestEvalLogitsAmbiguousTriggersFallback(t *testing.T) {
 	}
 
 	res, err := EvalLogits(FrameView{Logits: logits, KvEpoch: 4}, balises, 0.05)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !res.TriggerAutoReg {
-		t.Fatalf("expected TriggerAutoReg=true when margin=%.4f < 0.05", res.Margin)
+	if err != nil || !res.TriggerAutoReg {
+		t.Fatalf("expected fallback, got err=%v res=%+v", err, res)
 	}
 }
 
 func TestEvalLogitsExplicitFallbackBalise(t *testing.T) {
 	logits := make([]float32, 32)
 	logits[5] = 1.0
-	logits[31] = 9.0 // BALISE_FALLBACK gagne largement
+	logits[31] = 9.0
 
 	balises := []Balise{
 		{ID: 1, Kind: StaticID, TokenID: 5},
@@ -65,11 +56,8 @@ func TestEvalLogitsExplicitFallbackBalise(t *testing.T) {
 	}
 
 	res, err := EvalLogits(FrameView{Logits: logits, KvEpoch: 2}, balises, 0.05)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if res.SelectedID != 99 || !res.TriggerAutoReg {
-		t.Fatalf("expected SelectedID=99 with TriggerAutoReg=true, got id=%d trig=%v", res.SelectedID, res.TriggerAutoReg)
+	if err != nil || res.SelectedID != 99 || !res.TriggerAutoReg {
+		t.Fatalf("expected id=99 fallback, got err=%v res=%+v", err, res)
 	}
 }
 
@@ -77,11 +65,8 @@ func TestEvalLogitsEpochMutationRejected(t *testing.T) {
 	logits := make([]float32, 16)
 	logits[1] = 5.0
 	res, err := EvalLogits(FrameView{Logits: logits, KvEpoch: 3}, []Balise{{ID: 1, Kind: StaticID, TokenID: 1}}, 0.05)
-	if err != ErrEpochMismatch {
-		t.Fatalf("expected ErrEpochMismatch, got %v", err)
-	}
-	if !res.RetryEpochMismatch || !res.TriggerAutoReg {
-		t.Fatalf("expected RetryEpochMismatch=true and TriggerAutoReg=true")
+	if err != ErrEpochMismatch || !res.RetryEpochMismatch || !res.TriggerAutoReg {
+		t.Fatalf("expected epoch mismatch, got err=%v res=%+v", err, res)
 	}
 }
 
@@ -94,12 +79,8 @@ func TestNativeEngineLoadsAndHandlesNoBackend(t *testing.T) {
 	if !eng.IsLoaded() {
 		t.Fatalf("anubis_core.dll chargée mais anubis_mire_eval introuvable")
 	}
-	// Sans modèle llama chargé, anubis_mire_eval doit retourner ErrNoBackend proprement et TriggerAutoReg=true
 	res, err := eng.Evaluate([]Balise{{ID: 1, Kind: StaticID, TokenID: 1}}, 0.05)
-	if err != ErrNoBackend {
-		t.Fatalf("expected ErrNoBackend without loaded model, got err=%v res=%+v", err, res)
-	}
-	if !res.TriggerAutoReg {
-		t.Fatalf("expected TriggerAutoReg=true on ErrNoBackend")
+	if err != ErrNoBackend || !res.TriggerAutoReg {
+		t.Fatalf("expected ErrNoBackend, got err=%v res=%+v", err, res)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"unsafe"
 )
 
-// NativeEngine appelle anubis_mire_eval dans anubis_core.dll sans CGo.
 type NativeEngine struct {
 	dll      *syscall.LazyDLL
 	procEval *syscall.LazyProc

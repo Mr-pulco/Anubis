@@ -80,11 +80,8 @@ func ComputeAutoCalibration(modelPath string, vramTotalMB, vramUsedMB float64) A
 		experts = info.NumExperts
 	}
 
-	// Threads : cœurs physiques - 1 (laisse 1 cœur pour OS/UI/GPU feeder), borné [2, 16]
+	// Threads : tous les cœurs physiques (optimal mesuré en MoE AVX2 : 8 cœurs = +11% vs 7), borné [2, 16]
 	threads := uint32(hw.PhysicalCPUs)
-	if threads > 4 {
-		threads--
-	}
 	if threads < 2 {
 		threads = 2
 	}
