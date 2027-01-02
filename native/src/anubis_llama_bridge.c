@@ -1224,15 +1224,10 @@ int anubis_llama_decode_speculative(const int32_t* input_tokens, uint32_t count,
 
     if (accepted > 1) {
         g_llama.spec_miss_streak = 0;
-        g_llama.spec_backoff = 4;
     } else {
         g_llama.spec_miss_streak++;
-        if (g_llama.spec_miss_streak >= 4) {
-            int cd = g_llama.spec_backoff > 0 ? g_llama.spec_backoff : 4;
-            g_llama.spec_cooldown = cd;
-            if (g_llama.spec_backoff < 8) {
-                g_llama.spec_backoff = cd * 2;
-            }
+        if (g_llama.spec_miss_streak >= 5) {
+            g_llama.spec_cooldown = 2;
             g_llama.spec_miss_streak = 0;
             g_llama.has_mtp_draft = 0;
         }
