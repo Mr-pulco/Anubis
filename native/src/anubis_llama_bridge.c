@@ -555,7 +555,6 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.type_v = 8;
     cparams.offload_kqv = true;
     cparams.op_offload = true;
-    cparams.embeddings = true; /* Expose hidden_state pour Mire Niveau 2 & 3 */
     cparams.moe_cache_size = 0;
 
 #ifdef _WIN32
