@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"anubis/internal/agent"
@@ -31,31 +32,62 @@ import (
 	"anubis/ui"
 )
 
+// PipelineTuneConfig regroupe les réglages ajustables à chaud de Mire, Écume et Sillage.
+type PipelineTuneConfig struct {
+	MireEnabled         bool    `json:"mire_enabled"`
+	MireMarginThreshold float32 `json:"mire_margin_threshold"`
+	MirePreheatMoE      bool    `json:"mire_preheat_moe"`
+
+	EcumeEnabled        bool    `json:"ecume_enabled"`
+	EcumeAutoArchivePct int     `json:"ecume_auto_archive_pct"`
+	EcumePinnedTurns    int     `json:"ecume_pinned_turns"`
+
+	SillageRAGTopK    int     `json:"sillage_rag_top_k"`
+	SillageRAGMinScore float32 `json:"sillage_rag_min_score"`
+	SillageMemoryTopK int     `json:"sillage_memory_top_k"`
+}
+
+func defaultPipelineTune() PipelineTuneConfig {
+	return PipelineTuneConfig{
+		MireEnabled:         true,
+		MireMarginThreshold: 0.05,
+		MirePreheatMoE:      true,
+		EcumeEnabled:        true,
+		EcumeAutoArchivePct: 85,
+		EcumePinnedTurns:    3,
+		SillageRAGTopK:      4,
+		SillageRAGMinScore:  0.15,
+		SillageMemoryTopK:   5,
+	}
+}
+
 // Server est la couche 1 : API HTTP OpenAI-compat, presets, preheat, télémétrie SSE et UI embarquée.
 type Server struct {
-	compactor   *balance.Compactor
-	tokenizer   *balance.Tokenizer
-	kvStore     *embaumement.Store
-	passeur     *passeur.Passeur
-	presets     *presets.Manager
-	apiPresets  *presets.Manager
-	providers   *providers.Manager
-	reclaimer   *reclaimer.Reclaimer
-	telemetry   *telemetry.Collector
-	logHub      *telemetry.LogHub
-	agentRunner *agent.Runner
-	companion   *companion.Tracker
-	news        *companion.NewsFetcher
-	ragIdx      *balance.SillageRAGIndex
-	ragEnabled  bool
-	vault       *balance.VaultStore
-	memory      *balance.MemoryStore
-	widget      *widgetProc
-	listenAddr  string
-	startedAt   time.Time
-	flags       engine.FeatureFlags
-	modelName   string
-	mux         *http.ServeMux
+	compactor    *balance.Compactor
+	tokenizer    *balance.Tokenizer
+	kvStore      *embaumement.Store
+	passeur      *passeur.Passeur
+	presets      *presets.Manager
+	apiPresets   *presets.Manager
+	providers    *providers.Manager
+	reclaimer    *reclaimer.Reclaimer
+	telemetry    *telemetry.Collector
+	logHub       *telemetry.LogHub
+	agentRunner  *agent.Runner
+	companion    *companion.Tracker
+	news         *companion.NewsFetcher
+	ragIdx       *balance.SillageRAGIndex
+	ragEnabled   bool
+	vault        *balance.VaultStore
+	memory       *balance.MemoryStore
+	pipelineMu   sync.RWMutex
+	pipelineTune PipelineTuneConfig
+	widget       *widgetProc
+	listenAddr   string
+	startedAt    time.Time
+	flags        engine.FeatureFlags
+	modelName    string
+	mux          *http.ServeMux
 }
 
 func New(
@@ -97,14 +129,16 @@ func New(
 		news:      nf,
 		ragIdx:     ragIdx,
 		ragEnabled: ragEnabled,
-		vault:      balance.NewVaultStore(filepath.Join(".anubis_data", "vault")),
-		memory:     balance.NewMemoryStore(".anubis_data"),
-		widget:     newWidgetProc(),
-		startedAt: time.Now(),
-		flags:     flags,
-		modelName: modelName,
-		mux:       http.NewServeMux(),
+		vault:        balance.NewVaultStore(filepath.Join(".anubis_data", "vault")),
+		memory:       balance.NewMemoryStore(".anubis_data"),
+		pipelineTune: defaultPipelineTune(),
+		widget:       newWidgetProc(),
+		startedAt:    time.Now(),
+		flags:        flags,
+		modelName:    modelName,
+		mux:          http.NewServeMux(),
 	}
+	s.loadPipelineTune()
 	s.routes()
 	return s
 }
@@ -187,6 +221,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/memory/delete", s.handleMemoryDelete)
 	s.mux.HandleFunc("POST /v1/memory/feedback", s.handleMemoryFeedback)
 	s.mux.HandleFunc("POST /v1/mire/route", s.handleMireRoute)
+	s.mux.HandleFunc("GET /v1/pipeline/tune", s.handleGetPipelineTune)
+	s.mux.HandleFunc("POST /v1/pipeline/tune", s.handleSetPipelineTune)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -281,6 +317,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	pt := s.getPipelineTune()
 	pm, isAPI := s.activePresets()
 	preset := pm.Active()
 	if req.PresetID != "" && s.flags.EnablePresets {
@@ -297,15 +334,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				}
 				log.Printf("[RouterHint] Auto-bascule vers '%s'", p.ID)
 			}
-		} else if !isAPI && s.passeur != nil && s.passeur.UsingLlamaBackend() {
+		} else if pt.MireEnabled && !isAPI && s.passeur != nil && s.passeur.UsingLlamaBackend() {
 			if mireID, ok := s.routePresetWithMire(r.Context(), pm, lastTxt); ok && mireID != preset.ID {
 				if p, err := pm.SetActive(mireID); err == nil {
 					preset = p
 					s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
-					if s.flags.EnablePreheat && !s.flags.MVPMode && len(p.PinnedExperts) > 0 {
+					if pt.MirePreheatMoE && s.flags.EnablePreheat && !s.flags.MVPMode && len(p.PinnedExperts) > 0 {
 						_, _, _ = s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
 					}
-					log.Printf("[Mire][AutoRoute] Auto-bascule réflexe + préchauffage MoE vers '%s'", p.ID)
+					log.Printf("[Mire][AutoRoute] Auto-bascule réflexe vers '%s' (marge=%.2f, preheat_moe=%v)", p.ID, pt.MireMarginThreshold, pt.MirePreheatMoE)
 				}
 			}
 		}
@@ -338,8 +375,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if learned, ok := s.memory.LearnFromMessage(lastUserMsg); ok {
 			log.Printf("[Memory][AUTO] Nouveau souvenir appris (%s): %s", learned.Kind, learned.Text)
 		}
-		if memCtx := s.memory.BuildContext(lastUserMsg, 5); memCtx != "" {
-			extraSys += memCtx
+		if pt.SillageMemoryTopK > 0 {
+			if memCtx := s.memory.BuildContext(lastUserMsg, pt.SillageMemoryTopK); memCtx != "" {
+				extraSys += memCtx
+			}
 		}
 	}
 	// Injection du Coffre de fichiers persistant (Vault : résumé par défaut, complet sur "lis mieux" ou épinglage)
@@ -349,11 +388,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Injection RAG Codebase Sillage si index actif
-	if s.ragEnabled && s.ragIdx != nil && lastUserMsg != "" {
-		if hits := s.ragIdx.Search(lastUserMsg, 4); len(hits) > 0 {
+	if s.ragEnabled && s.ragIdx != nil && lastUserMsg != "" && pt.SillageRAGTopK > 0 {
+		if hits := s.ragIdx.Search(lastUserMsg, pt.SillageRAGTopK); len(hits) > 0 {
 			var rb strings.Builder
 			for _, h := range hits {
-				if h.Score < 0.15 {
+				if h.Score < pt.SillageRAGMinScore {
 					continue
 				}
 				rb.WriteString("\n" + h.Text + "\n")
@@ -2996,12 +3035,98 @@ func (s *Server) routePresetWithMire(ctx context.Context, pm *presets.Manager, q
 	sb.WriteString(strings.TrimSpace(query))
 	sb.WriteString("\n\n[SONDE]\nPreset :")
 
-	res, err := s.passeur.PointStaticIntent(ctx, sb.String(), balises, 0.05)
+	res, err := s.passeur.PointStaticIntent(ctx, sb.String(), balises, s.getPipelineTune().MireMarginThreshold)
 	if err != nil || res.TriggerAutoReg {
 		return "", false
 	}
 	pid, ok := idToPreset[res.SelectedID]
 	return pid, ok
+}
+
+func (s *Server) getPipelineTune() PipelineTuneConfig {
+	s.pipelineMu.RLock()
+	defer s.pipelineMu.RUnlock()
+	return s.pipelineTune
+}
+
+func (s *Server) loadPipelineTune() {
+	b, err := os.ReadFile(filepath.Join(".anubis_data", "pipeline_tune.json"))
+	if err != nil {
+		return
+	}
+	var cfg PipelineTuneConfig
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return
+	}
+	if cfg.MireMarginThreshold <= 0 || cfg.MireMarginThreshold > 0.5 {
+		cfg.MireMarginThreshold = 0.05
+	}
+	if cfg.EcumeAutoArchivePct < 50 || cfg.EcumeAutoArchivePct > 98 {
+		cfg.EcumeAutoArchivePct = 85
+	}
+	if cfg.EcumePinnedTurns < 1 {
+		cfg.EcumePinnedTurns = 3
+	}
+	if cfg.SillageRAGTopK < 0 {
+		cfg.SillageRAGTopK = 4
+	}
+	if cfg.SillageRAGMinScore <= 0 {
+		cfg.SillageRAGMinScore = 0.15
+	}
+	if cfg.SillageMemoryTopK < 0 {
+		cfg.SillageMemoryTopK = 5
+	}
+	s.pipelineMu.Lock()
+	s.pipelineTune = cfg
+	s.pipelineMu.Unlock()
+}
+
+func (s *Server) handleGetPipelineTune(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.getPipelineTune())
+}
+
+func (s *Server) handleSetPipelineTune(w http.ResponseWriter, r *http.Request) {
+	var cfg PipelineTuneConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide: " + err.Error()})
+		return
+	}
+	if cfg.MireMarginThreshold < 0.01 {
+		cfg.MireMarginThreshold = 0.01
+	} else if cfg.MireMarginThreshold > 0.50 {
+		cfg.MireMarginThreshold = 0.50
+	}
+	if cfg.EcumeAutoArchivePct < 50 {
+		cfg.EcumeAutoArchivePct = 50
+	} else if cfg.EcumeAutoArchivePct > 98 {
+		cfg.EcumeAutoArchivePct = 98
+	}
+	if cfg.EcumePinnedTurns < 1 {
+		cfg.EcumePinnedTurns = 1
+	}
+	if cfg.SillageRAGTopK < 0 {
+		cfg.SillageRAGTopK = 0
+	}
+	if cfg.SillageRAGMinScore < 0.01 {
+		cfg.SillageRAGMinScore = 0.01
+	}
+	if cfg.SillageMemoryTopK < 0 {
+		cfg.SillageMemoryTopK = 0
+	}
+
+	s.pipelineMu.Lock()
+	s.pipelineTune = cfg
+	s.pipelineMu.Unlock()
+
+	_ = os.MkdirAll(".anubis_data", 0o755)
+	if b, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(".anubis_data", "pipeline_tune.json"), b, 0o644)
+	}
+	log.Printf("[PipelineTune] mire=%v (marge=%.2f, preheat=%v) | ecume=%v (archive=%d%%, pinned=%d) | sillage (ragK=%d, min=%.2f, memK=%d)",
+		cfg.MireEnabled, cfg.MireMarginThreshold, cfg.MirePreheatMoE,
+		cfg.EcumeEnabled, cfg.EcumeAutoArchivePct, cfg.EcumePinnedTurns,
+		cfg.SillageRAGTopK, cfg.SillageRAGMinScore, cfg.SillageMemoryTopK)
+	writeJSON(w, http.StatusOK, cfg)
 }
 
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.
