@@ -557,54 +557,116 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			lastRes     passeur.GenerateResult
 		)
 
+		type sseDelta struct {
+			Content string `json:"content"`
+		}
+		type sseChoice struct {
+			Index int      `json:"index"`
+			Delta sseDelta `json:"delta"`
+		}
+		type sseChunk struct {
+			ID      string      `json:"id"`
+			Object  string      `json:"object"`
+			Created int64       `json:"created"`
+			Model   string      `json:"model"`
+			Choices []sseChoice `json:"choices"`
+		}
+
+		sseCh := make(chan string, 512)
+		sseDone := make(chan struct{})
+		errCh := make(chan error, 1)
+
+		go func() {
+			defer close(sseDone)
+			chunkObj := sseChunk{
+				ID:      id,
+				Object:  "chat.completion.chunk",
+				Created: created,
+				Model:   s.modelName,
+				Choices: []sseChoice{{Index: 0}},
+			}
+			for {
+				piece, more := <-sseCh
+				if !more {
+					return
+				}
+				// Coalesce uniquement si plusieurs pièces sont déjà prêtes dans le canal, sinon flush immédiat
+				var sb strings.Builder
+				sb.WriteString(piece)
+				for len(sseCh) > 0 && sb.Len() < 256 {
+					p2, ok2 := <-sseCh
+					if !ok2 {
+						break
+					}
+					sb.WriteString(p2)
+				}
+				chunkObj.Choices[0].Delta.Content = sb.String()
+				b, _ := json.Marshal(chunkObj)
+				if _, wErr := fmt.Fprintf(w, "data: %s\n\n", b); wErr != nil {
+					select {
+					case errCh <- wErr:
+					default:
+					}
+					return
+				}
+				flusher.Flush()
+			}
+		}()
+
+		var closeSSEOnce sync.Once
+		flushSSE := func() {
+			closeSSEOnce.Do(func() {
+				close(sseCh)
+				<-sseDone
+			})
+		}
+		defer flushSSE()
+
 		emitPiece := func(piece string) error {
+			select {
+			case wErr := <-errCh:
+				return wErr
+			default:
+			}
 			tokCount++
 			now := time.Now()
 			if tokCount == 1 {
 				firstTokAt = now
 			}
-			if tokCount == 1 || now.Sub(lastTelPush) >= 200*time.Millisecond {
+			if tokCount == 1 || now.Sub(lastTelPush) >= 250*time.Millisecond {
 				lastTelPush = now
 				ttft := float64(firstTokAt.Sub(streamStart).Microseconds()) / 1000.0
 				elapsed := now.Sub(firstTokAt).Seconds()
 				liveTokS := 0.0
-				if elapsed > 0.01 && tokCount > 1 {
+				if elapsed > 0.05 && tokCount > 1 {
 					liveTokS = float64(tokCount-1) / elapsed
 				}
-				st := s.passeur.Stats()
-				specRate := s.passeur.SpeculativeAcceptRate()
-				s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
-					ts.ActivePreset = preset.ID
-					ts.PowerProfile = preset.Thermal.PowerProfile
-					ts.TTFTMs = ttft
-					ts.DecodeTokPerS = liveTokS
-					ts.SpeculativeAcceptRate = specRate
-					ts.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
-					ts.HotExpertsCount = st.HotExpertsCount
-					ts.PinnedExpertsCount = st.PinnedExpertsCount
-					ts.DMABubbleMs = st.LastDMABubbleMs
-					ts.CUDAActive = st.CUDAActive != 0 || s.passeur.UsingLlamaBackend()
-					ts.AVX2Active = st.AVX2Active != 0
-				})
+				go func(ttftMs, tokS float64) {
+					st := s.passeur.Stats()
+					specRate := s.passeur.SpeculativeAcceptRate()
+					s.telemetry.Update(func(ts *engine.TelemetrySnapshot) {
+						ts.ActivePreset = preset.ID
+						ts.PowerProfile = preset.Thermal.PowerProfile
+						ts.TTFTMs = ttftMs
+						ts.DecodeTokPerS = tokS
+						ts.SpeculativeAcceptRate = specRate
+						ts.PinnedRAMMB = float64(st.PinnedRAMBytes) / (1024 * 1024)
+						ts.HotExpertsCount = st.HotExpertsCount
+						ts.PinnedExpertsCount = st.PinnedExpertsCount
+						ts.DMABubbleMs = st.LastDMABubbleMs
+						ts.CUDAActive = st.CUDAActive != 0 || s.passeur.UsingLlamaBackend()
+						ts.AVX2Active = st.AVX2Active != 0
+					})
+				}(ttft, liveTokS)
 			}
-			chunk := map[string]any{
-				"id":      id,
-				"object":  "chat.completion.chunk",
-				"created": created,
-				"model":   s.modelName,
-				"choices": []map[string]any{
-					{
-						"index": 0,
-						"delta": map[string]string{"content": piece},
-					},
-				},
-			}
-			b, _ := json.Marshal(chunk)
-			if _, wErr := fmt.Fprintf(w, "data: %s\n\n", b); wErr != nil {
+			select {
+			case sseCh <- piece:
+				return nil
+			case wErr := <-errCh:
 				return wErr
+			case <-r.Context().Done():
+				return r.Context().Err()
 			}
-			flusher.Flush()
-			return nil
 		}
 
 		maxSteps := 1
@@ -715,6 +777,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			curPrompt = s.formatPrompt(curMsgs, req.EnableThinking)
 		}
 
+		flushSSE()
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 		flusher.Flush()
 
