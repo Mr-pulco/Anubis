@@ -590,17 +590,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				if !more {
 					return
 				}
-				// Coalesce uniquement si plusieurs pièces sont déjà prêtes dans le canal, sinon flush immédiat
-				var sb strings.Builder
-				sb.WriteString(piece)
-				for len(sseCh) > 0 && sb.Len() < 256 {
-					p2, ok2 := <-sseCh
-					if !ok2 {
-						break
-					}
-					sb.WriteString(p2)
-				}
-				chunkObj.Choices[0].Delta.Content = sb.String()
+				chunkObj.Choices[0].Delta.Content = piece
 				b, _ := json.Marshal(chunkObj)
 				if _, wErr := fmt.Fprintf(w, "data: %s\n\n", b); wErr != nil {
 					select {
@@ -609,7 +599,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					}
 					return
 				}
-				flusher.Flush()
+				if len(sseCh) == 0 {
+					flusher.Flush()
+				}
 			}
 		}()
 
