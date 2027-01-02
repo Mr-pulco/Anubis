@@ -80,29 +80,40 @@ static const int8_t sillage_kvalues_iq4nl[16] = {
        1,   13,  25,  38,  53,  69,  89, 113
 };
 
-/* Noyau AVX2+FMA fusionné : déquantifie IQ4_NL (18o -> 32 poids) et accumule avec x_f32 en registres YMM. */
+static inline __m256 sillage_iq4nl_32_dot_avx2(const uint8_t* qs, const float* x, __m256i lut) {
+    __m128i q128 = _mm_loadu_si128((const __m128i*)qs);
+    __m128i mask = _mm_set1_epi8(0x0F);
+    __m128i q_lo = _mm_and_si128(q128, mask);
+    __m128i q_hi = _mm_and_si128(_mm_srli_epi16(q128, 4), mask);
+    __m256i q256 = _mm256_set_m128i(q_hi, q_lo);
+    __m256i w_i8 = _mm256_shuffle_epi8(lut, q256);
+
+    __m128i w_lo16 = _mm256_castsi256_si128(w_i8);
+    __m128i w_hi16 = _mm256_extracti128_si256(w_i8, 1);
+
+    __m256 w0 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(w_lo16));
+    __m256 w1 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(w_lo16, 8)));
+    __m256 w2 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(w_hi16));
+    __m256 w3 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(w_hi16, 8)));
+
+    __m256 s0 = _mm256_mul_ps(w0, _mm256_loadu_ps(x + 0));
+    __m256 s1 = _mm256_mul_ps(w1, _mm256_loadu_ps(x + 8));
+    __m256 s2 = _mm256_mul_ps(w2, _mm256_loadu_ps(x + 16));
+    __m256 s3 = _mm256_mul_ps(w3, _mm256_loadu_ps(x + 24));
+    return _mm256_add_ps(_mm256_add_ps(s0, s1), _mm256_add_ps(s2, s3));
+}
+
+/* Noyau AVX2+FMA fusionné : déquantifie IQ4_NL (18o -> 32 poids) via VPSHUFB branchless et accumule avec x_f32. */
 SILLAGE_API float sillage_vec_dot_iq4_nl_f32_avx2(const void* iq4_blocks, const float* x_f32, size_t n_blocks) {
     const uint8_t* src = (const uint8_t*)iq4_blocks;
+    __m256i lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)sillage_kvalues_iq4nl));
     __m256 acc = _mm256_setzero_ps();
     for (size_t b = 0; b < n_blocks; ++b) {
         uint16_t dh;
         memcpy(&dh, src + b * 18, 2);
         float d = sillage_fp16_to_f32(dh);
-        const uint8_t* qs = src + b * 18 + 2;
-        const float* x = x_f32 + b * 32;
-
-        float lo_w[16], hi_w[16];
-        for (int j = 0; j < 16; ++j) {
-            uint8_t q = qs[j];
-            lo_w[j] = (float)sillage_kvalues_iq4nl[q & 0x0Fu];
-            hi_w[j] = (float)sillage_kvalues_iq4nl[q >> 4];
-        }
         __m256 vd = _mm256_set1_ps(d);
-        __m256 s0 = _mm256_mul_ps(_mm256_loadu_ps(lo_w + 0), _mm256_loadu_ps(x + 0));
-        __m256 s1 = _mm256_mul_ps(_mm256_loadu_ps(lo_w + 8), _mm256_loadu_ps(x + 8));
-        __m256 s2 = _mm256_mul_ps(_mm256_loadu_ps(hi_w + 0), _mm256_loadu_ps(x + 16));
-        __m256 s3 = _mm256_mul_ps(_mm256_loadu_ps(hi_w + 8), _mm256_loadu_ps(x + 24));
-        __m256 sum_blk = _mm256_add_ps(_mm256_add_ps(s0, s1), _mm256_add_ps(s2, s3));
+        __m256 sum_blk = sillage_iq4nl_32_dot_avx2(src + b * 18 + 2, x_f32 + b * 32, lut);
         acc = _mm256_fmadd_ps(vd, sum_blk, acc);
     }
     __m128 hi = _mm256_extractf128_ps(acc, 1);
@@ -113,9 +124,10 @@ SILLAGE_API float sillage_vec_dot_iq4_nl_f32_avx2(const void* iq4_blocks, const 
     return _mm_cvtss_f32(r4);
 }
 
-/* Noyau AVX2+FMA fusionné : déquantifie IQ4_XS (136o -> 256 poids) et accumule avec x_f32. */
+/* Noyau AVX2+FMA fusionné : déquantifie IQ4_XS (136o -> 256 poids) via VPSHUFB branchless et accumule avec x_f32. */
 SILLAGE_API float sillage_vec_dot_iq4_xs_f32_avx2(const void* iq4_xs_blocks, const float* x_f32, size_t n_super_blocks) {
     const uint8_t* src = (const uint8_t*)iq4_xs_blocks;
+    __m256i lut = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)sillage_kvalues_iq4nl));
     __m256 acc = _mm256_setzero_ps();
     for (size_t b = 0; b < n_super_blocks; ++b) {
         const uint8_t* blk = src + b * 136;
@@ -132,19 +144,7 @@ SILLAGE_API float sillage_vec_dot_iq4_xs_f32_avx2(const void* iq4_xs_blocks, con
             uint8_t hi2 = (uint8_t)((scales_h >> (2 * ib)) & 0x03u);
             int ls = (int)(lo4 | (hi2 << 4)) - 32;
             __m256 vdl = _mm256_set1_ps(d * (float)ls);
-            const uint8_t* sub_q = qs + ib * 16;
-            const float* x = x_base + ib * 32;
-            float lo_w[16], hi_w[16];
-            for (int j = 0; j < 16; ++j) {
-                uint8_t q = sub_q[j];
-                lo_w[j] = (float)sillage_kvalues_iq4nl[q & 0x0Fu];
-                hi_w[j] = (float)sillage_kvalues_iq4nl[q >> 4];
-            }
-            __m256 s0 = _mm256_mul_ps(_mm256_loadu_ps(lo_w + 0), _mm256_loadu_ps(x + 0));
-            __m256 s1 = _mm256_mul_ps(_mm256_loadu_ps(lo_w + 8), _mm256_loadu_ps(x + 8));
-            __m256 s2 = _mm256_mul_ps(_mm256_loadu_ps(hi_w + 0), _mm256_loadu_ps(x + 16));
-            __m256 s3 = _mm256_mul_ps(_mm256_loadu_ps(hi_w + 8), _mm256_loadu_ps(x + 24));
-            __m256 sum_blk = _mm256_add_ps(_mm256_add_ps(s0, s1), _mm256_add_ps(s2, s3));
+            __m256 sum_blk = sillage_iq4nl_32_dot_avx2(qs + ib * 16, x_base + ib * 32, lut);
             acc = _mm256_fmadd_ps(vdl, sum_blk, acc);
         }
     }

@@ -406,6 +406,16 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
 
     _putenv_s("CUDA_MODULE_LOADING", "LAZY");
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+    /* Épingle les threads de calcul sur 1 thread logique par cœur physique (zéro contention SMT) */
+    SYSTEM_INFO sysInfo;
+    GetSystemInfo(&sysInfo);
+    if (sysInfo.dwNumberOfProcessors >= 8 && (sysInfo.dwNumberOfProcessors % 2) == 0 && sysInfo.dwNumberOfProcessors <= 64) {
+        DWORD_PTR physMask = 0;
+        for (DWORD p = 0; p < sysInfo.dwNumberOfProcessors; p += 2) {
+            physMask |= ((DWORD_PTR)1 << p);
+        }
+        SetProcessAffinityMask(GetCurrentProcess(), physMask);
+    }
 
     const char* dll = (llama_dll_path && llama_dll_path[0] != '\0') ? llama_dll_path : "llama.dll";
     HMODULE h = LoadLibraryA(dll);

@@ -15,29 +15,73 @@ static TrameBus          g_trame_bus;
 static int               g_trame_initialized = 0;
 
 #ifdef _WIN32
-static SOCKET             g_udp_sock = INVALID_SOCKET;
-static struct sockaddr_in g_udp_addr;
-static volatile long      g_udp_init = 0;
+#define TRAME_RING_CAP 256 /* Puissance de 2 */
+#define TRAME_MSG_MAX  256
 
-static void ensure_udp_socket(void) {
-    if (__atomic_load_n(&g_udp_init, __ATOMIC_ACQUIRE) == 2) {
-        return;
-    }
-    if (InterlockedCompareExchange(&g_udp_init, 1, 0) == 0) {
-        WSADATA wsa;
-        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
-            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            if (s != INVALID_SOCKET) {
-                u_long nonblock = 1;
-                ioctlsocket(s, FIONBIO, &nonblock);
-                memset(&g_udp_addr, 0, sizeof(g_udp_addr));
-                g_udp_addr.sin_family = AF_INET;
-                g_udp_addr.sin_port   = htons(9091);
-                g_udp_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                g_udp_sock = s;
-            }
+typedef struct {
+    uint16_t len;
+    char     data[TRAME_MSG_MAX];
+} TrameRingSlot;
+
+static TrameRingSlot      g_ring[TRAME_RING_CAP];
+static volatile uint32_t  g_ring_head = 0; /* Écrit par le producteur (lock-free SPSC) */
+static volatile uint32_t  g_ring_tail = 0; /* Lu par le thread draineur */
+static volatile long      g_drain_init = 0;
+static HANDLE             g_drain_thread = NULL;
+
+static DWORD WINAPI trame_udp_drain_thread(LPVOID arg) {
+    (void)arg;
+    /* Épingler le draineur sur le dernier cœur logique pour ne jamais gêner les cœurs physiques chauds */
+    DWORD_PTR procMask = 0, sysMask = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask) && procMask != 0) {
+        DWORD_PTR lastBit = 1;
+        while ((lastBit << 1) && ((lastBit << 1) <= procMask)) {
+            lastBit <<= 1;
         }
-        __atomic_store_n(&g_udp_init, 2, __ATOMIC_RELEASE);
+        if (procMask & lastBit) {
+            SetThreadAffinityMask(GetCurrentThread(), lastBit);
+        }
+    }
+
+    WSADATA wsa;
+    SOCKET sock = INVALID_SOCKET;
+    struct sockaddr_in addr;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+        sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (sock != INVALID_SOCKET) {
+            u_long nb = 1;
+            ioctlsocket(sock, FIONBIO, &nb);
+            memset(&addr, 0, sizeof(addr));
+            addr.sin_family = AF_INET;
+            addr.sin_port   = htons(9091);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        }
+    }
+
+    for (;;) {
+        uint32_t tail = __atomic_load_n(&g_ring_tail, __ATOMIC_RELAXED);
+        uint32_t head = __atomic_load_n(&g_ring_head, __ATOMIC_ACQUIRE);
+        if (tail == head) {
+            Sleep(5);
+            continue;
+        }
+        while (tail != head) {
+            const TrameRingSlot* s = &g_ring[tail & (TRAME_RING_CAP - 1)];
+            if (sock != INVALID_SOCKET && s->len > 0) {
+                sendto(sock, s->data, (int)s->len, 0, (const struct sockaddr*)&addr, (int)sizeof(addr));
+            }
+            tail++;
+            __atomic_store_n(&g_ring_tail, tail, __ATOMIC_RELEASE);
+        }
+    }
+    return 0;
+}
+
+static void ensure_drain_thread(void) {
+    if (__atomic_load_n(&g_drain_init, __ATOMIC_ACQUIRE) == 2) return;
+    if (InterlockedCompareExchange(&g_drain_init, 1, 0) == 0) {
+        g_drain_thread = CreateThread(NULL, 0, trame_udp_drain_thread, NULL, 0, NULL);
+        __atomic_store_n(&g_drain_init, 2, __ATOMIC_RELEASE);
     }
 }
 #endif
@@ -49,24 +93,29 @@ static void trame_udp_on_event(
 ) {
     (void)mod_ctx;
 #ifdef _WIN32
-    ensure_udp_socket();
-    if (g_udp_sock == INVALID_SOCKET) return;
+    ensure_drain_thread();
+    uint32_t head = __atomic_load_n(&g_ring_head, __ATOMIC_RELAXED);
+    uint32_t tail = __atomic_load_n(&g_ring_tail, __ATOMIC_ACQUIRE);
+    if ((uint32_t)(head - tail) >= TRAME_RING_CAP) {
+        return; /* Anneau plein : drop silencieux, zéro blocage */
+    }
 
-    char buf[256];
-    int n = 0;
+    TrameRingSlot* slot = &g_ring[head & (TRAME_RING_CAP - 1)];
     uint64_t epoch = trame_kv_epoch_load();
+    int n = 0;
     if (event_id == TRAME_EVENT_FALLBACK_TRIG && payload) {
         const MireResult* mr = (const MireResult*)payload;
-        n = snprintf(buf, sizeof(buf),
+        n = snprintf(slot->data, TRAME_MSG_MAX,
             "{\"event\":\"mire_fallback\",\"id\":%u,\"top1\":%.4f,\"top2\":%.4f,\"margin\":%.4f,\"kv_epoch\":%llu}\n",
             mr->selected_id, mr->top1_prob, mr->top2_prob, mr->margin, (unsigned long long)epoch);
     } else {
-        n = snprintf(buf, sizeof(buf),
+        n = snprintf(slot->data, TRAME_MSG_MAX,
             "{\"event_id\":%d,\"kv_epoch\":%llu}\n",
             (int)event_id, (unsigned long long)epoch);
     }
-    if (n > 0 && n < (int)sizeof(buf)) {
-        sendto(g_udp_sock, buf, n, 0, (const struct sockaddr*)&g_udp_addr, (int)sizeof(g_udp_addr));
+    if (n > 0 && n < TRAME_MSG_MAX) {
+        slot->len = (uint16_t)n;
+        __atomic_store_n(&g_ring_head, head + 1, __ATOMIC_RELEASE);
     }
 #else
     (void)event_id;

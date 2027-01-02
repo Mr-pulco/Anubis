@@ -1,4 +1,5 @@
 #include "ecume.h"
+#include <immintrin.h>
 #include <math.h>
 #include <string.h>
 
@@ -17,6 +18,9 @@ static int span_contains_token(const TrameContextSpan* sp, uint32_t tok, uint32_
         return 0;
     }
     for (uint32_t i = 0; i < sp->token_len; i++) {
+        if ((i & 15u) == 0u && i + 16u < sp->token_len) {
+            _mm_prefetch((const char*)(sp->tokens + i + 16u), _MM_HINT_NTA);
+        }
         if (sp->tokens[i] == tok) tf++;
     }
     *out_tf = tf;
