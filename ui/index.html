@@ -1082,18 +1082,23 @@
 
       <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
         <div style="font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--text-muted); font-weight:600;">Mire, Écume &amp; Sillage</div>
+        <div style="font-size:11px; line-height:1.45; color:var(--text-soft); background:var(--bg-code); border:1px solid var(--border); border-radius:6px; padding:7px 9px;">
+          <div><strong style="color:var(--text);">Mire</strong> : pointe l'action/preset en 1 passe avant sans générer de texte (repli auto si l'écart <code style="font-family:var(--mono);">p1 - p2</code> est sous la marge).</div>
+          <div><strong style="color:var(--text);">Écume</strong> : élague le contexte par BM25 avant le <em>prefill</em> pour tenir le budget tout en gardant intacts les tours récents épinglés.</div>
+          <div><strong style="color:var(--text);">Sillage</strong> : injecte les souvenirs long-terme et les extraits RAG codebase dépassant le score minimal.</div>
+        </div>
         <div style="display:flex; flex-wrap:wrap; gap:14px;">
-          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advMireOn" /> Mire Routage Réflexe</label>
-          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advMirePreheat" /> Préchauffage MoE sur Balise</label>
-          <label class="toggle" style="font-size:11.5px;"><input type="checkbox" id="advEcumeOn" /> Écume Compaction BM25</label>
+          <label class="toggle" style="font-size:11.5px;" title="Active le routage réflexe Mire en mode AutoRoute"><input type="checkbox" id="advMireOn" /> Mire Routage Réflexe</label>
+          <label class="toggle" style="font-size:11.5px;" title="Précharge les experts MoE du preset pointé par Mire"><input type="checkbox" id="advMirePreheat" /> Préchauffage MoE sur Balise</label>
+          <label class="toggle" style="font-size:11.5px;" title="Active la compaction BM25 Écume en amont du prefill"><input type="checkbox" id="advEcumeOn" /> Écume Compaction BM25</label>
         </div>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
-          <div class="field"><label for="advMireMargin">Marge Mire (p1 - p2)</label><input id="advMireMargin" type="number" step="0.01" min="0.01" max="0.50" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
-          <div class="field"><label for="advEcumeArchivePct">Écume Seuil Archivage (%)</label><input id="advEcumeArchivePct" type="number" step="5" min="50" max="98" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
-          <div class="field"><label for="advEcumePinnedTurns">Écume Tours Épinglés</label><input id="advEcumePinnedTurns" type="number" step="1" min="1" max="10" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
-          <div class="field"><label for="advSillageRagK">Sillage RAG Top-K</label><input id="advSillageRagK" type="number" step="1" min="0" max="12" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
-          <div class="field"><label for="advSillageRagMin">Sillage Score Min</label><input id="advSillageRagMin" type="number" step="0.05" min="0.01" max="1" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
-          <div class="field"><label for="advSillageMemK">Sillage Mémoire Top-K</label><input id="advSillageMemK" type="number" step="1" min="0" max="15" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Écart minimal entre la 1ère et la 2ème balise (ex: 0.05 = 5%) avant repli auto-régressif"><label for="advMireMargin">Marge Mire (p1 - p2)</label><input id="advMireMargin" type="number" step="0.01" min="0.01" max="0.50" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Pourcentage du contexte à partir duquel Écume archive les anciens tours"><label for="advEcumeArchivePct">Écume Seuil Archivage (%)</label><input id="advEcumeArchivePct" type="number" step="5" min="50" max="98" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Nombre de derniers tours toujours protégés (pinned=1) contre l'élagage"><label for="advEcumePinnedTurns">Écume Tours Épinglés</label><input id="advEcumePinnedTurns" type="number" step="1" min="1" max="10" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Nombre maximal d'extraits RAG Sillage injectés par requête"><label for="advSillageRagK">Sillage RAG Top-K</label><input id="advSillageRagK" type="number" step="1" min="0" max="12" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Score BM25 minimal requis pour injecter un extrait RAG"><label for="advSillageRagMin">Sillage Score Min</label><input id="advSillageRagMin" type="number" step="0.05" min="0.01" max="1" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
+          <div class="field" title="Nombre maximal de souvenirs long-terme injectés dans le prompt"><label for="advSillageMemK">Sillage Mémoire Top-K</label><input id="advSillageMemK" type="number" step="1" min="0" max="15" style="width:100%;background:var(--bg-code);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;" /></div>
         </div>
       </div>
 
