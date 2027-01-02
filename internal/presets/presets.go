@@ -134,7 +134,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"go ", "golang", "struct", "cuda", "ffi", "syscall"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "balanced",
-				MaxCPUThreads:      7,
+				MaxCPUThreads:      8,
 				MaxGPUTempC:        85,
 				MaxCPUTempC:        92,
 				PrefetchThrottleMs: 10,
@@ -176,7 +176,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"cve-", "iptables", "nftables", "ssh", "forensic", "wireshark"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "balanced",
-				MaxCPUThreads:      7,
+				MaxCPUThreads:      8,
 				MaxGPUTempC:        85,
 				MaxCPUTempC:        92,
 				PrefetchThrottleMs: 10,
@@ -214,7 +214,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"démontre", "preuve", "complexité", "architecture"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "turbo",
-				MaxCPUThreads:      7,
+				MaxCPUThreads:      8,
 				MaxGPUTempC:        87,
 				MaxCPUTempC:        94,
 				PrefetchThrottleMs: 0,
@@ -252,7 +252,7 @@ func DefaultPresets() []engine.CalibrationPreset {
 			RouterHints: []string{"rédige", "résume", "synthèse", "rapport", "histoire"},
 			Thermal: engine.ThermalPolicy{
 				PowerProfile:       "silent",
-				MaxCPUThreads:      7,
+				MaxCPUThreads:      8,
 				MaxGPUTempC:        78,
 				MaxCPUTempC:        84,
 				PrefetchThrottleMs: 25,
@@ -481,7 +481,7 @@ func (m *Manager) CreateCustom(req CustomPresetRequest) (engine.CalibrationPrese
 		req.MaxOutputTokens = 4096
 	}
 	if req.MaxCPUThreads <= 0 {
-		req.MaxCPUThreads = 7
+		req.MaxCPUThreads = 8
 	}
 	if req.MaxContextTokens < 1024 {
 		req.MaxContextTokens = 12288
