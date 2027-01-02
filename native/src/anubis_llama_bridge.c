@@ -548,8 +548,8 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.n_ubatch = 512;
     cparams.n_seq_max = 1;
     cparams.n_rs_seq = (embd_nextn > 0) ? 2 : 0; /* 2 snapshots GDN uniquement si MTP actif */
-    cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 7;
-    cparams.n_threads_batch = 12; /* 12 threads SMT Ryzen 9 pour prefill rapide */
+    cparams.n_threads = n_threads > 0 ? (int32_t)n_threads : 8;
+    cparams.n_threads_batch = 12; /* 12 threads SMT Ryzen 9 pour prefill/batch spéculatif rapide */
     cparams.flash_attn_type = 1;
     cparams.type_k = 8;
     cparams.type_v = 8;
