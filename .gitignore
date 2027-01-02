@@ -21,5 +21,6 @@ build/
 .env
 *.log
 ANUBIS_OVERVIEW.md
+ANUBIS_SPECIFICATIONS_COMPLETES.md
 _backup_sillage_v1/
 Anubis.bat
