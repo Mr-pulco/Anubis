@@ -9,6 +9,7 @@
  */
 
 #include "../include/anubis_types.h"
+#include "../include/trame.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -186,6 +187,8 @@ typedef llama_batch          (*pfn_llama_batch_init)(int32_t n_tokens, int32_t e
 typedef void                 (*pfn_llama_batch_free)(llama_batch batch);
 typedef int32_t              (*pfn_llama_decode)(llama_context* ctx, llama_batch batch);
 typedef float*               (*pfn_llama_get_logits_ith)(llama_context* ctx, int32_t i);
+typedef int32_t              (*pfn_llama_mire_score_tokens)(llama_context* ctx, int32_t i, const int32_t* token_ids, uint32_t n_tokens, float* out_scores);
+typedef const float*         (*pfn_llama_mire_get_hidden_ith)(llama_context* ctx, int32_t i, uint32_t* out_d_model);
 typedef size_t               (*pfn_llama_state_get_size)(llama_context* ctx);
 typedef size_t               (*pfn_llama_state_get_data)(llama_context* ctx, uint8_t* dst, size_t size);
 typedef size_t               (*pfn_llama_state_set_data)(llama_context* ctx, const uint8_t* src, size_t size);
@@ -281,6 +284,8 @@ typedef struct {
     pfn_llama_batch_free batch_free;
     pfn_llama_decode decode;
     pfn_llama_get_logits_ith get_logits_ith;
+    pfn_llama_mire_score_tokens mire_score_tokens;
+    pfn_llama_mire_get_hidden_ith mire_get_hidden_ith;
     pfn_llama_state_get_size state_get_size;
     pfn_llama_state_get_data state_get_data;
     pfn_llama_state_set_data state_set_data;
@@ -431,6 +436,10 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     g_llama.batch_free           = (pfn_llama_batch_free)GetProcAddress(h, "llama_batch_free");
     g_llama.decode               = (pfn_llama_decode)GetProcAddress(h, "llama_decode");
     g_llama.get_logits_ith       = (pfn_llama_get_logits_ith)GetProcAddress(h, "llama_get_logits_ith");
+    HMODULE hMire = GetModuleHandleA("llama_unsloth.dll");
+    if (!hMire) hMire = h;
+    g_llama.mire_score_tokens    = (pfn_llama_mire_score_tokens)GetProcAddress(hMire, "llama_mire_score_tokens");
+    g_llama.mire_get_hidden_ith  = (pfn_llama_mire_get_hidden_ith)GetProcAddress(hMire, "llama_mire_get_hidden_ith");
     g_llama.state_get_size       = (pfn_llama_state_get_size)GetProcAddress(h, "llama_state_get_size");
     g_llama.state_get_data       = (pfn_llama_state_get_data)GetProcAddress(h, "llama_state_get_data");
     g_llama.state_set_data       = (pfn_llama_state_set_data)GetProcAddress(h, "llama_state_set_data");
@@ -546,6 +555,7 @@ int anubis_llama_load(const char* model_path, const char* llama_dll_path,
     cparams.type_v = 8;
     cparams.offload_kqv = true;
     cparams.op_offload = true;
+    cparams.embeddings = true; /* Expose hidden_state pour Mire Niveau 2 & 3 */
     cparams.moe_cache_size = 0;
 
 #ifdef _WIN32
@@ -1279,4 +1289,31 @@ int anubis_llama_state_load(const char* path) {
     size_t used = g_llama.state_set_data(g_llama.ctx, buf, rd);
     free(buf);
     return used > 0 ? ANUBIS_OK : ANUBIS_ERR_IO;
+}
+
+int anubis_llama_get_frame_view(TrameFrameView* out_frame) {
+    if (!out_frame) return ANUBIS_ERR_INVALID_ARG;
+    memset(out_frame, 0, sizeof(*out_frame));
+    if (!g_llama.active || !g_llama.ctx || !g_llama.vocab || !g_llama.get_logits_ith || !g_llama.vocab_n_tokens) {
+        return ANUBIS_ERR_NO_BACKEND;
+    }
+    if (g_llama.mire_get_hidden_ith) {
+        out_frame->hidden_state = g_llama.mire_get_hidden_ith(g_llama.ctx, -1, &out_frame->d_model);
+    }
+    float* logits = g_llama.get_logits_ith(g_llama.ctx, -1);
+    if (!logits && !out_frame->hidden_state) {
+        return ANUBIS_ERR_NO_BACKEND;
+    }
+    out_frame->logits       = logits;
+    out_frame->vocab_size   = (uint32_t)g_llama.vocab_n_tokens(g_llama.vocab);
+    out_frame->kv_epoch     = trame_kv_epoch_load();
+    out_frame->kv_epoch_ptr = trame_kv_epoch_ptr();
+    return ANUBIS_OK;
+}
+
+int anubis_llama_mire_score_tokens(const int32_t* token_ids, uint32_t n_tokens, float* out_scores) {
+    if (!g_llama.active || !g_llama.ctx || !g_llama.mire_score_tokens || !token_ids || n_tokens == 0 || !out_scores) {
+        return ANUBIS_ERR_NO_BACKEND;
+    }
+    return g_llama.mire_score_tokens(g_llama.ctx, -1, token_ids, n_tokens, out_scores);
 }

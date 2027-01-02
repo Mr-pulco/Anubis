@@ -15,6 +15,7 @@ import (
 
 	"anubis/internal/balance"
 	"anubis/internal/engine"
+	"anubis/internal/mire"
 	"sillage"
 )
 
@@ -1062,6 +1063,126 @@ func (p *Passeur) MarkovHitRatio() float64 {
 		return 0
 	}
 	return float64(p.markovHits.Load()) / float64(tot)
+}
+
+// TokenizeFirst résout un texte court (ex: marqueur de Balise) en token_id du modèle actif.
+func (p *Passeur) TokenizeFirst(text string) (uint32, error) {
+	if !p.UsingLlamaBackend() {
+		return 0, mire.ErrNoBackend
+	}
+	var outTok uint32
+	var outErr error
+	p.onCUDAThread(func() {
+		toks, err := p.bridge.Tokenize(text, 16)
+		if err != nil || len(toks) == 0 {
+			outErr = fmt.Errorf("mire: impossible de tokeniser %q: %v", text, err)
+			return
+		}
+		outTok = uint32(toks[len(toks)-1])
+	})
+	return outTok, outErr
+}
+
+// PointStaticIntent exécute un prefill incrémental suivi d'un pointage réflexe Mire (Niveau 1)
+// sans aucune génération auto-régressive.
+func (p *Passeur) PointStaticIntent(
+	ctx context.Context,
+	promptText string,
+	balises []mire.Balise,
+	marginThreshold float32,
+) (mire.Result, error) {
+	if !p.UsingLlamaBackend() {
+		return mire.Result{TriggerAutoReg: true}, mire.ErrNoBackend
+	}
+	if len(balises) == 0 {
+		return mire.Result{TriggerAutoReg: true}, mire.ErrInvalidArg
+	}
+	if marginThreshold <= 0 {
+		marginThreshold = 0.05
+	}
+
+	var res mire.Result
+	var resErr error
+	p.onCUDAThread(func() {
+		maxToks := p.cfg.ContextSize
+		if maxToks == 0 {
+			maxToks = 12288
+		}
+		toks, err := p.bridge.Tokenize(promptText, maxToks)
+		if err != nil || len(toks) == 0 {
+			res = mire.Result{TriggerAutoReg: true}
+			resErr = fmt.Errorf("mire: tokenisation prompt vide: %v", err)
+			return
+		}
+
+		p.mu.Lock()
+		lcp := 0
+		limit := len(p.kvTokens)
+		if len(toks) < limit {
+			limit = len(toks)
+		}
+		for lcp < limit && p.kvTokens[lcp] == toks[lcp] {
+			lcp++
+		}
+		reuseLen := 0
+		if lcp > 0 && lcp == len(p.kvTokens) {
+			reuseLen = lcp
+		} else if lcp > 16 && p.bridge.KVTruncate(int32(lcp)) {
+			reuseLen = lcp
+		} else {
+			p.bridge.KVClear()
+			p.kvTokens = nil
+		}
+		p.mu.Unlock()
+
+		const chunkSize = 512
+		prefillTokens := toks[reuseLen:]
+		for off := 0; off < len(prefillTokens); off += chunkSize {
+			if err := ctx.Err(); err != nil {
+				res = mire.Result{TriggerAutoReg: true}
+				resErr = err
+				return
+			}
+			end := off + chunkSize
+			if end > len(prefillTokens) {
+				end = len(prefillTokens)
+			}
+			if err := p.bridge.PrefillChunk(uint64(off/chunkSize), prefillTokens[off:end], 0, 0, p.cfg.ActiveTopK, 12); err != nil {
+				res = mire.Result{TriggerAutoReg: true}
+				resErr = err
+				return
+			}
+		}
+
+		p.mu.Lock()
+		p.kvTokens = append([]int32(nil), toks...)
+		p.mu.Unlock()
+
+		eng := mire.NewNativeEngine(p.cfg.DLLPath)
+		res, resErr = eng.Evaluate(balises, marginThreshold)
+	})
+	return res, resErr
+}
+
+// CompactSpansWithEcume compacte des segments pré-tokenisés via le hook C Écume (anubis_ecume_compact).
+func (p *Passeur) CompactSpansWithEcume(queryTokens []int32, spans [][]int32, pinned []bool, tokenBudget uint32) ([]uint32, uint32, error) {
+	ec := mire.NewNativeEcume(p.cfg.DLLPath)
+	if !ec.IsLoaded() {
+		return nil, 0, mire.ErrNoBackend
+	}
+	q := make([]uint32, len(queryTokens))
+	for i, t := range queryTokens {
+		q[i] = uint32(t)
+	}
+	uSpans := make([][]uint32, len(spans))
+	for i, sp := range spans {
+		u := make([]uint32, len(sp))
+		for j, t := range sp {
+			u[j] = uint32(t)
+		}
+		uSpans[i] = u
+	}
+	return ec.Compact(q, uSpans, pinned, tokenBudget)
 }
 
 func synthesizeGroundedPieces(prompt string, preset engine.CalibrationPreset, gguf *GGUFInfo, nativeDLL bool) []string {

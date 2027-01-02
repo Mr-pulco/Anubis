@@ -4,7 +4,7 @@ tasks:
   build-native:
     desc: Compile le cœur C/AVX2 + Driver CUDA (nvcuda.dll) + Pont llama.dll en anubis_core.dll
     cmds:
-      - gcc -O3 -mavx2 -mfma -shared -DANUBIS_BUILD_DLL native/src/anubis_core.c native/src/anubis_cuda_driver.c native/src/anubis_llama_bridge.c -o anubis_core.dll
+      - gcc -O3 -mavx2 -mfma -shared -DANUBIS_BUILD_DLL native/src/anubis_core.c native/src/anubis_cuda_driver.c native/src/anubis_llama_bridge.c native/src/trame_bus.c native/src/mire.c native/src/ecume.c -lws2_32 -o anubis_core.dll
 
   build-cuda-kernels:
     desc: Compile les kernels CUDA Ampere sm_86 (optionnel, requiert nvcc + cl.exe MSVC)

@@ -21,6 +21,7 @@ import (
 	"anubis/internal/companion"
 	"anubis/internal/embaumement"
 	"anubis/internal/engine"
+	"anubis/internal/mire"
 	"anubis/internal/passeur"
 	"anubis/internal/presets"
 	"anubis/internal/providers"
@@ -185,6 +186,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/memory/add", s.handleMemoryAdd)
 	s.mux.HandleFunc("POST /v1/memory/delete", s.handleMemoryDelete)
 	s.mux.HandleFunc("POST /v1/memory/feedback", s.handleMemoryFeedback)
+	s.mux.HandleFunc("POST /v1/mire/route", s.handleMireRoute)
 	s.mux.HandleFunc("GET /ui", s.handleUI)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -294,6 +296,17 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
 				}
 				log.Printf("[RouterHint] Auto-bascule vers '%s'", p.ID)
+			}
+		} else if !isAPI && s.passeur != nil && s.passeur.UsingLlamaBackend() {
+			if mireID, ok := s.routePresetWithMire(r.Context(), pm, lastTxt); ok && mireID != preset.ID {
+				if p, err := pm.SetActive(mireID); err == nil {
+					preset = p
+					s.passeur.SetThreads(uint32(p.Thermal.MaxCPUThreads), 8)
+					if s.flags.EnablePreheat && !s.flags.MVPMode && len(p.PinnedExperts) > 0 {
+						_, _, _ = s.passeur.Preheat(p.PinnedExperts, p.ExpertVRAMBudgetMB)
+					}
+					log.Printf("[Mire][AutoRoute] Auto-bascule réflexe + préchauffage MoE vers '%s'", p.ID)
+				}
 			}
 		}
 	}
@@ -459,6 +472,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		promptTokens = comp.FlatTokens
 		compactMs = comp.DurationMs
 		if comp.ArchivedCount > 0 || comp.ReinjectedCount > 0 {
+			if comp.ArchivedCount > 0 && s.memory != nil {
+				_, _ = s.memory.Add("fact", fmt.Sprintf("Compaction auto (%d segments archivés) sur requête : %.80s", comp.ArchivedCount, req.Messages[len(req.Messages)-1].Content))
+			}
 			// La Balance a filtré/réinjecté des blocs : reconstruit le prompt depuis les chunks retenus
 			compMsgs := make([]balance.Message, 0, len(comp.Chunks))
 			for _, ch := range comp.Chunks {
@@ -2864,9 +2880,134 @@ func (s *Server) handleMemoryFeedback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": it})
 }
 
+func (s *Server) handleMireRoute(w http.ResponseWriter, r *http.Request) {
+	type candInput struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	}
+	var body struct {
+		Query           string      `json:"query"`
+		Candidates      []candInput `json:"candidates"`
+		MarginThreshold float32     `json:"margin_threshold"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Query) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "champ 'query' requis"})
+		return
+	}
+	if len(body.Candidates) == 0 {
+		body.Candidates = []candInput{
+			{Label: "CODE", Description: "Programmation, debug, Go, C, refactoring"},
+			{Label: "SYSADMIN", Description: "Linux, Windows, réseau, SSH, pare-feu, système"},
+			{Label: "RAG", Description: "Recherche dans les fichiers ou la mémoire locale"},
+			{Label: "WEB", Description: "Recherche d'information récente sur Internet"},
+		}
+	}
+	if body.MarginThreshold <= 0 {
+		body.MarginThreshold = 0.05
+	}
+
+	// Construction du préfixe cloisonné §2.3 avec marqueurs mono-token A..Z et Z pour FALLBACK
+	var sb strings.Builder
+	sb.WriteString("[MIRE_ROUTER]\nSélectionne exactement une balise par sa lettre, ou Z si ambigu.\n")
+	balises := make([]mire.Balise, 0, len(body.Candidates)+1)
+	labels := make(map[uint32]string, len(body.Candidates)+1)
+
+	for i, c := range body.Candidates {
+		if i >= 25 {
+			break
+		}
+		letter := string(rune('A' + i))
+		tokID, err := s.passeur.TokenizeFirst(letter)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "trigger_autoreg": true})
+			return
+		}
+		id := uint32(i + 1)
+		labels[id] = c.Label
+		balises = append(balises, mire.Balise{ID: id, Kind: mire.StaticID, TokenID: tokID})
+		fmt.Fprintf(&sb, "- %s : %s (%s)\n", letter, c.Label, c.Description)
+	}
+
+	fbTok, err := s.passeur.TokenizeFirst("Z")
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "trigger_autoreg": true})
+		return
+	}
+	const fallbackID uint32 = 999
+	labels[fallbackID] = "BALISE_FALLBACK"
+	balises = append(balises, mire.Balise{ID: fallbackID, Kind: mire.Fallback, TokenID: fbTok})
+	sb.WriteString("- Z : BALISE_FALLBACK (Réponse libre / ambigu)\n")
+	fmt.Fprintf(&sb, "\n[REQUETE]\n%s\n\n[SONDE]\nBalise :", strings.TrimSpace(body.Query))
+
+	t0 := time.Now()
+	res, err := s.passeur.PointStaticIntent(r.Context(), sb.String(), balises, body.MarginThreshold)
+	latMs := float64(time.Since(t0).Microseconds()) / 1000.0
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              false,
+			"error":           err.Error(),
+			"trigger_autoreg": true,
+			"latency_ms":      latMs,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                   true,
+		"selected_id":          res.SelectedID,
+		"selected_label":       labels[res.SelectedID],
+		"top1_prob":            res.Top1Prob,
+		"top2_prob":            res.Top2Prob,
+		"margin":               res.Margin,
+		"trigger_autoreg":      res.TriggerAutoReg,
+		"retry_epoch_mismatch": res.RetryEpochMismatch,
+		"latency_ms":           latMs,
+	})
+}
+
+func (s *Server) routePresetWithMire(ctx context.Context, pm *presets.Manager, query string) (string, bool) {
+	list := pm.List()
+	if len(list) == 0 || strings.TrimSpace(query) == "" {
+		return "", false
+	}
+	var sb strings.Builder
+	sb.WriteString("[MIRE_PRESET_ROUTER]\nChoisis une lettre de preset ou Z si ambigu.\n")
+	balises := make([]mire.Balise, 0, len(list)+1)
+	idToPreset := make(map[uint32]string, len(list))
+	for i, p := range list {
+		if i >= 25 {
+			break
+		}
+		letter := string(rune('A' + i))
+		tokID, err := s.passeur.TokenizeFirst(letter)
+		if err != nil {
+			return "", false
+		}
+		id := uint32(i + 1)
+		idToPreset[id] = p.ID
+		balises = append(balises, mire.Balise{ID: id, Kind: mire.StaticID, TokenID: tokID})
+		fmt.Fprintf(&sb, "- %s : %s (%s)\n", letter, p.ID, p.Name)
+	}
+	fbTok, err := s.passeur.TokenizeFirst("Z")
+	if err != nil {
+		return "", false
+	}
+	balises = append(balises, mire.Balise{ID: 999, Kind: mire.Fallback, TokenID: fbTok})
+	sb.WriteString("- Z : BALISE_FALLBACK\n\n[REQUETE]\n")
+	sb.WriteString(strings.TrimSpace(query))
+	sb.WriteString("\n\n[SONDE]\nPreset :")
+
+	res, err := s.passeur.PointStaticIntent(ctx, sb.String(), balises, 0.05)
+	if err != nil || res.TriggerAutoReg {
+		return "", false
+	}
+	pid, ok := idToPreset[res.SelectedID]
+	return pid, ok
+}
+
 // ListenAndServe démarre le serveur HTTP et gère l'arrêt propre sur annulation du contexte.
 func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 	s.listenAddr = addr
+	telemetry.StartTrameUDPListener(ctx, ".anubis_data")
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           s.Handler(),
